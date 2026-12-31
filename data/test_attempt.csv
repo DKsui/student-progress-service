@@ -1,0 +1,4 @@
+id,assignment_id,status,started_at,finished_at
+at-001,a-001,completed,2026-12-31T10:00:00+03:00,2026-12-31T10:05:00+03:00
+at-002,a-002,completed,2026-12-31T10:10:00+03:00,2026-12-31T10:15:00+03:00
+at-003,a-004,in_progress,2026-12-31T10:20:00+03:00,

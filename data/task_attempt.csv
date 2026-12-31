@@ -1,0 +1,6 @@
+id,test_attempt_id,task_id,is_correct
+ta-001,at-001,q-01,1
+ta-002,at-001,q-02,0
+ta-003,at-002,q-03,1
+ta-004,at-002,q-04,1
+ta-005,at-003,q-01,1
