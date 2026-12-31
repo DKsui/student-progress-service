@@ -1,5 +1,6 @@
 import secrets
 import uuid
+from datetime import timedelta
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 from django.db.models import Q
@@ -11,7 +12,11 @@ def identifier():
 
 
 def invite_code():
-    return secrets.token_hex(5).upper()
+    return secrets.token_hex(16).upper()
+
+
+def invite_expiry():
+    return timezone.now() + timedelta(days=30)
 
 
 class User(AbstractUser):
@@ -32,7 +37,8 @@ class Classroom(models.Model):
     name = models.CharField(max_length=80)
     subject = models.ForeignKey(Subject, on_delete=models.PROTECT)
     teacher = models.ForeignKey(User, on_delete=models.PROTECT)
-    invite_code = models.CharField(max_length=10, default=invite_code, unique=True)
+    invite_code = models.CharField(max_length=32, default=invite_code, unique=True)
+    invite_expires_at = models.DateTimeField(default=invite_expiry)
     students = models.ManyToManyField(User, through='Membership', related_name='classrooms')
 
 
@@ -49,6 +55,41 @@ class Test(models.Model):
     subject = models.ForeignKey(Subject, on_delete=models.PROTECT)
     title = models.CharField(max_length=200)
     topic = models.CharField(max_length=150)
+    owner = models.ForeignKey(User, null=True, blank=True, on_delete=models.PROTECT,
+                              related_name='authored_tests')
+    description = models.TextField(blank=True, default='')
+
+
+class Attachment(models.Model):
+    id = models.CharField(primary_key=True, max_length=40, default=identifier)
+    test = models.ForeignKey(Test, on_delete=models.CASCADE, related_name='attachments')
+    storage_name = models.CharField(max_length=64, unique=True)
+    name = models.CharField(max_length=200)
+    mime = models.CharField(max_length=80)
+    kind = models.CharField(max_length=10)
+    size = models.PositiveBigIntegerField()
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['created_at', 'id']
+
+
+class RateLimit(models.Model):
+    key = models.CharField(max_length=64, primary_key=True)
+    window_start = models.DateTimeField()
+    count = models.PositiveIntegerField(default=0)
+
+
+class PasswordResetDelivery(models.Model):
+    id = models.CharField(primary_key=True, max_length=40, default=identifier)
+    email = models.EmailField()
+    created_at = models.DateTimeField(default=timezone.now)
+    processed_at = models.DateTimeField(null=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        indexes = [models.Index(fields=['processed_at', 'next_attempt_at'], name='reset_delivery_pending')]
 
 
 class Question(models.Model):

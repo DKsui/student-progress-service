@@ -23,6 +23,7 @@ import {
   Circle,
   CheckCircle2,
   FileText,
+  Plus,
 } from "lucide-react";
 import {
   classesFor,
@@ -45,9 +46,12 @@ import {
 
 import Login from "./Auth";
 import { AssignPanel, ClassActions, Runner } from "./Actions";
+import { AttachmentManager, Materials, WorkEditor } from "./Authoring";
+import { InvitePanel, ResetPassword } from "./Account";
 import {
   api,
   currentUser,
+  demoProfiles,
   loadDataset,
   subjectName,
   type LibraryTest,
@@ -453,7 +457,7 @@ function Roster({
       <PageHeading
         eyebrow="КЛАСС"
         title={classroom.name}
-        text={`${reports.length} учеников · 8 тем · индивидуальный прогресс каждого`}
+        text={`${reports.length} учеников · индивидуальный прогресс каждого`}
         action={
           <button
             className="button secondary"
@@ -464,14 +468,7 @@ function Roster({
         }
       />
       <Stats reports={reports} teacher />
-      {classroom.invite_code && (
-        <div className="invite-banner">
-          Код приглашения для учеников: <code>{classroom.invite_code}</code>
-          <span>
-            Ученик вводит его при регистрации или в разделе «Мои классы».
-          </span>
-        </div>
-      )}
+      <InvitePanel classroom={classroom} />
       <section className="panel roster-panel">
         <div className="section-title">
           <h2>
@@ -941,8 +938,18 @@ function WorkDetail({
       </button>
       <PageHeading
         eyebrow="ПОДРОБНОСТИ РАБОТЫ"
-        title={work.topic}
-        text={`${report.user.full_name} · ${className(report.user.class_id)} · ${work.title.split(" · ")[1] ?? ""}`}
+        title={work.title.includes(" · ") ? work.topic : work.title}
+        text={[
+          report.user.full_name,
+          className(report.user.class_id),
+          work.title.split(" · ")[1],
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      />
+      <Materials
+        description={work.description}
+        attachments={work.attachments}
       />
       {!teacher && (
         <div className="work-actions">
@@ -1047,9 +1054,12 @@ function WorkDetail({
           <div className="data-note">
             <CircleHelp size={17} />
             <p>
-              Новые попытки сохраняют выбранные ответы. Для старых учебных
-              записей доступны только отметки правильности. Выберите попытку
-              справа, чтобы посмотреть её результат.
+              Новые попытки сохраняют выбранные ответы.{" "}
+              {work.attempts.some((a) =>
+                a.answers.some((answer) => answer.legacy),
+              ) &&
+                "Для старых учебных записей доступны только отметки правильности. "}
+              Выберите запись в блоке «Попытки», чтобы посмотреть её результат.
             </p>
           </div>
         </section>
@@ -1106,6 +1116,12 @@ function TestLibrary({ reports }: { reports: Report[] }) {
         eyebrow="БИБЛИОТЕКА"
         title="Работы для новых открытий."
         text="Выберите предмет, изучите задания и назначьте работу своему классу."
+        action={
+          <button className="button primary" onClick={() => go("new-test")}>
+            <Plus size={18} />
+            Создать работу
+          </button>
+        }
       />
       <div className="subject-picker" aria-label="Предметы">
         <button
@@ -1154,7 +1170,7 @@ function TestLibrary({ reports }: { reports: Report[] }) {
             </div>
             <div className="test-card-body">
               <span className="subject-label">{subjectName(t.subject_id)}</span>
-              <h3>{t.topic}</h3>
+              <h3>{t.title.includes(" · ") ? t.topic : t.title}</h3>
               <p>
                 {t.tasks_total} заданий ·{" "}
                 {works.filter((w) => w.test_id === t.test_id).length} назначений
@@ -1166,7 +1182,15 @@ function TestLibrary({ reports }: { reports: Report[] }) {
           </button>
         ))}
       </div>
-      {!tests.length && <Empty />}
+      {!tests.length &&
+        (dataset.catalog.length ? (
+          <Empty />
+        ) : (
+          <Empty
+            title="Место для ваших первых заданий"
+            text="Нажмите «Создать работу»: добавьте текст, вопросы и материалы, затем назначьте её ученикам."
+          />
+        ))}
     </>
   );
 }
@@ -1179,10 +1203,15 @@ function TestPreview({ work, user }: { work: LibraryTest; user: User }) {
       </button>
       <PageHeading
         eyebrow={subjectName(work.subject_id).toUpperCase()}
-        title={work.topic}
-        text={`${work.title.split(" · ")[1]} · ${work.tasks_total} заданий`}
+        title={work.title.includes(" · ") ? work.topic : work.title}
+        text={`${work.title.split(" · ")[1] ?? work.topic} · ${work.tasks_total} заданий`}
       />
-      <AssignPanel key={work.test_id} test={work} user={user} />
+      <AttachmentManager key={`attachments-${work.test_id}`} work={work} />
+      <Materials
+        description={work.description}
+        attachments={work.attachments}
+      />
+      <AssignPanel key={`assign-${work.test_id}`} test={work} user={user} />
       <section className="panel task-panel">
         {work.tasks.map((t) => (
           <div className="task-row" key={t.id}>
@@ -1227,15 +1256,27 @@ function About({ close }: { close: () => void }) {
         Контур — пространство преподавателей и учеников. Вход, классы, ответы и
         результаты хранятся на сервере.
       </p>
-      <p>
-        Учебные профили вымышлены и общедоступны. Для своего пространства
-        создайте новый аккаунт. Кнопка «Выйти» находится в верхней панели на
-        каждом экране.
-      </p>
+      {!!demoProfiles.length && (
+        <p>
+          Учебные профили вымышлены и общедоступны. Для своего пространства
+          создайте новый аккаунт. Кнопка «Выйти» находится в верхней панели на
+          каждом экране.
+        </p>
+      )}
       <p>
         Средняя точность учитывает последнюю завершённую попытку каждой работы.
-        Черновики в среднее не входят. Исторические учебные попытки содержат
-        отметки правильности; новые попытки сохраняют выбранные ответы.
+        Черновики в среднее не входят. Кнопка «Выйти» доступна на каждом экране.
+      </p>
+      <h3>Приложение на вашем устройстве</h3>
+      <p>
+        На iPhone и iPad: откройте сайт в Safari, нажмите «Поделиться» → «На
+        экран Домой». На Android и компьютере: выберите «Установить приложение»
+        в меню браузера, если этот пункт доступен.
+      </p>
+      <p>
+        Для работ и результатов нужно соединение с сервером. Перед выходом
+        сохраняйте черновики. Приглашённые ученики должны открыть тот же адрес
+        сайта, что и преподаватель.
       </p>
       <button className="button primary" onClick={close}>
         Всё понятно <Check size={17} />
@@ -1266,14 +1307,14 @@ export default function App() {
     };
   }, []);
   const [route, setRoute] = useState(
-    window.location.hash.slice(2) || "overview",
+    window.location.hash.replace(/^#\/?/, "") || "overview",
   );
   const [menu, setMenu] = useState(false);
   const [about, setAbout] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const navigate = () => {
-      setRoute(window.location.hash.slice(2) || "overview");
+      setRoute(window.location.hash.replace(/^#\/?/, "") || "overview");
       setMenu(false);
       window.scrollTo(0, 0);
     };
@@ -1306,6 +1347,12 @@ export default function App() {
       setLoggingOut(false);
     }
   };
+  if (route.startsWith("reset/")) {
+    const [, uid, token] = route.split("/");
+    return (
+      <ResetPassword key={uid + token} uid={uid ?? ""} token={token ?? ""} />
+    );
+  }
   if (!user) return <Login onLogin={enter} />;
   const teacher = user.role === "teacher";
   const classes = classesFor(user);
@@ -1400,7 +1447,14 @@ export default function App() {
         teacher={teacher}
       />
     );
-  } else if (teacher && page === "tests")
+  } else if (teacher && page === "new-test") content = <WorkEditor key="new" />;
+  else if (
+    teacher &&
+    page === "edit-test" &&
+    dataset.catalog.some((t) => t.test_id === id && t.editable)
+  )
+    content = <WorkEditor key={id} testId={id} />;
+  else if (teacher && page === "tests")
     content = <TestLibrary reports={reports} />;
   else if (
     teacher &&
@@ -1440,7 +1494,7 @@ export default function App() {
   const selectedNav =
     page === "class" || (teacher && (page === "student" || page === "work"))
       ? "classes"
-      : page === "test"
+      : ["test", "new-test", "edit-test"].includes(page)
         ? "tests"
         : !teacher && page === "student"
           ? "overview"

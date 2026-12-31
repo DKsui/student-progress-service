@@ -9,6 +9,7 @@ import {
   type User,
   type Work,
 } from "./data";
+import { Materials } from "./Authoring";
 
 export function ClassActions({ user }: { user: User }) {
   const [error, setError] = useState("");
@@ -52,7 +53,7 @@ export function ClassActions({ user }: { user: User }) {
             </label>
             <label>
               Предмет
-              <select name="subject_id">
+              <select name="subject_id" aria-label="Предмет">
                 {dataset.subjects.map((s) => (
                   <option value={s.id} key={s.id}>
                     {s.name}
@@ -67,7 +68,7 @@ export function ClassActions({ user }: { user: User }) {
             <input
               name="invite_code"
               placeholder="Получите код у преподавателя"
-              maxLength={10}
+              maxLength={32}
               required
             />
           </label>
@@ -222,82 +223,88 @@ export function Runner({
     }
   }
   return (
-    <section className="panel runner">
-      <div className="section-title">
-        <h2>{work.topic}</h2>
-        <span>
-          {Object.keys(answers).length} / {work.tasks_total}
-        </span>
-      </div>
-      <p className="form-hint">
-        Выберите один вариант для каждого задания. Сохраните черновик перед
-        выходом.
-      </p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save(true);
-        }}
-      >
-        {work.tasks.map((q, i) => (
-          <fieldset key={q.id}>
-            <legend>
-              {i + 1}. {q.title}
-            </legend>
-            {q.options.map((option) => (
-              <label
-                className={`answer-option ${answers[q.id] === option.id ? "selected" : ""}`}
-                key={option.id}
-              >
-                <input
-                  type="radio"
-                  name={q.id}
-                  value={option.id}
-                  checked={answers[q.id] === option.id}
-                  required
-                  disabled={busy}
-                  onChange={() => {
-                    setAnswers({ ...answers, [q.id]: option.id });
-                    setMessage("");
-                  }}
-                />
-                <span>{option.text}</span>
-              </label>
-            ))}
-          </fieldset>
-        ))}
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
-        {message && (
-          <p className="form-success" role="status">
-            {message}
-          </p>
-        )}
-        <div className="form-buttons">
-          <button type="submit" className="button primary" disabled={busy}>
-            Отправить ответы
-          </button>
-          <button
-            type="button"
-            className="button secondary"
-            disabled={busy}
-            onClick={() => void save(false)}
-          >
-            Сохранить черновик
-          </button>
-          <button
-            type="button"
-            className="text-button"
-            onClick={close}
-            disabled={busy}
-          >
-            Вернуться к результатам
-          </button>
+    <>
+      <Materials
+        description={work.description}
+        attachments={work.attachments}
+      />
+      <section className="panel runner">
+        <div className="section-title">
+          <h2>{work.topic}</h2>
+          <span>
+            {Object.keys(answers).length} / {work.tasks_total}
+          </span>
         </div>
-      </form>
-    </section>
+        <p className="form-hint">
+          Выберите один вариант для каждого задания. Сохраните черновик перед
+          выходом.
+        </p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save(true);
+          }}
+        >
+          {work.tasks.map((q, i) => (
+            <fieldset key={q.id}>
+              <legend>
+                {i + 1}. {q.title}
+              </legend>
+              {q.options.map((option) => (
+                <label
+                  className={`answer-option ${answers[q.id] === option.id ? "selected" : ""}`}
+                  key={option.id}
+                >
+                  <input
+                    type="radio"
+                    name={q.id}
+                    value={option.id}
+                    checked={answers[q.id] === option.id}
+                    required
+                    disabled={busy}
+                    onChange={() => {
+                      setAnswers({ ...answers, [q.id]: option.id });
+                      setMessage("");
+                    }}
+                  />
+                  <span>{option.text}</span>
+                </label>
+              ))}
+            </fieldset>
+          ))}
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+          {message && (
+            <p className="form-success" role="status">
+              {message}
+            </p>
+          )}
+          <div className="form-buttons">
+            <button type="submit" className="button primary" disabled={busy}>
+              Отправить ответы
+            </button>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={busy}
+              onClick={() => void save(false)}
+            >
+              Сохранить черновик
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              onClick={close}
+              disabled={busy}
+            >
+              Вернуться к результатам
+            </button>
+          </div>
+        </form>
+      </section>
+    </>
   );
 }

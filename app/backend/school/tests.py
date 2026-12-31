@@ -1,6 +1,9 @@
 import json
 from django.contrib.auth.hashers import check_password
 from django.core.cache import cache
+from django.utils import timezone
+from .models import RateLimit
+from .security import rate_key
 from django.test import Client, TestCase, override_settings
 from .models import User, Subject, Classroom, Membership, Test, Question, Assignment, Attempt, Answer
 
@@ -19,7 +22,7 @@ class WorkflowTests(TestCase):
         cls.foreign = Classroom.objects.create(name='8Б', subject=cls.physics, teacher=cls.other)
         Membership.objects.create(classroom=cls.classroom, student=cls.student)
         Membership.objects.create(classroom=cls.classroom, student=cls.peer)
-        cls.test = Test.objects.create(subject=cls.subject, title='Сложение', topic='Сложение')
+        cls.test = Test.objects.create(owner=cls.teacher, subject=cls.subject, title='Сложение', topic='Сложение')
         cls.question = Question.objects.create(test=cls.test, title='2 + 2', order=1, options=[{'id':'A', 'text':'4'}, {'id':'B', 'text':'5'}], correct_option='A')
         cls.assignment = Assignment.objects.create(test=cls.test, classroom=cls.classroom, student=cls.student)
         cls.peer_assignment = Assignment.objects.create(test=cls.test, classroom=cls.classroom, student=cls.peer)
@@ -83,7 +86,7 @@ class WorkflowTests(TestCase):
         self.client.force_login(self.teacher)
         payload={'test_id':self.test.id,'class_id':self.foreign.id}
         self.assertEqual(self.post('assign',payload).status_code,404)
-        foreign_test=Test.objects.create(subject=self.physics,title='Физика',topic='Силы')
+        foreign_test=Test.objects.create(owner=self.other,subject=self.physics,title='Физика',topic='Силы')
         self.assertEqual(self.post('assign',{'test_id':foreign_test.id,'class_id':self.classroom.id}).status_code,404)
         self.assertEqual(self.post('work/'+self.assignment.id+'/start').status_code,404)
 
@@ -161,5 +164,5 @@ class WorkflowTests(TestCase):
         self.assertEqual(self.client.get('/api/logout').status_code,405)
 
     def test_login_attempts_are_limited(self):
-        cache.set('login:127.0.0.1',40,900)
+        RateLimit.objects.create(key=rate_key('login','127.0.0.1'),window_start=timezone.now(),count=200)
         self.assertEqual(self.post('login',{'email':self.student.email,'password':'StudentPass42!'}).status_code,429)

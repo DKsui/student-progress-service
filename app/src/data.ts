@@ -14,6 +14,15 @@ export interface Classroom {
   teacher_id: string;
   subject_id: string;
   invite_code?: string;
+  invite_expires_at?: string;
+}
+export interface Attachment {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  url: string;
+  kind: "image" | "audio" | "video" | "document";
 }
 export interface Task {
   id: string;
@@ -54,10 +63,21 @@ export interface Work {
   tasks: Task[];
   subject_id: string;
   active_attempt: Attempt | null;
+  description: string;
+  attachments: Attachment[];
+  editable: boolean;
 }
 export type LibraryTest = Pick<
   Work,
-  "test_id" | "title" | "topic" | "subject_id" | "tasks_total" | "tasks"
+  | "test_id"
+  | "title"
+  | "topic"
+  | "subject_id"
+  | "tasks_total"
+  | "tasks"
+  | "description"
+  | "attachments"
+  | "editable"
 >;
 export interface Report {
   user: { user_id: string; full_name: string; class_id: string };
@@ -85,8 +105,28 @@ interface Dataset {
 export let dataset: Dataset;
 export let currentUser: User | null = null;
 export let demoProfiles: User[] = [];
+export let passwordResetAvailable = false;
 let csrf = "";
 let pending: Promise<void> | null = null;
+const sessionChannel =
+  typeof BroadcastChannel !== "undefined"
+    ? new BroadcastChannel("kontur-session")
+    : null;
+if (sessionChannel)
+  sessionChannel.onmessage = () => {
+    currentUser = null;
+    if (dataset)
+      dataset = {
+        ...dataset,
+        users: [],
+        classes: [],
+        memberships: [],
+        reports: [],
+        catalog: [],
+      };
+    window.dispatchEvent(new Event("kontur-refresh"));
+    void loadDataset(true).catch(() => undefined);
+  };
 export function loadDataset(force = false): Promise<void> {
   if (dataset && !force) return Promise.resolve();
   if (force && pending) return pending.then(() => loadDataset(true));
@@ -101,6 +141,7 @@ export function loadDataset(force = false): Promise<void> {
         dataset = payload.dataset;
         currentUser = payload.user;
         demoProfiles = payload.demo_profiles;
+        passwordResetAvailable = payload.password_reset_available === true;
         csrf = payload.csrf;
         window.dispatchEvent(new Event("kontur-refresh"));
       })
@@ -126,7 +167,33 @@ export async function api<T = { ok: boolean }>(
     if (response.status === 401 && path !== "login") await loadDataset(true);
     throw new Error(result.error ?? "Не удалось выполнить действие");
   }
+  if (
+    ["login", "register", "logout", "auth/password-reset/confirm"].includes(
+      path,
+    )
+  )
+    sessionChannel?.postMessage("changed");
   return result as T;
+}
+export async function uploadAttachment(
+  testId: string,
+  file: File,
+): Promise<void> {
+  const form = new FormData();
+  form.append("file", file);
+  const response = await fetch(`/api/tests/${testId}/attachments`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "X-CSRFToken": csrf },
+    body: form,
+  });
+  const result = await response.json().catch(() => ({
+    error: "Не удалось загрузить файл. Проверьте соединение и размер файла.",
+  }));
+  if (!response.ok) {
+    if (response.status === 401) await loadDataset(true);
+    throw new Error(result.error ?? "Не удалось загрузить файл");
+  }
 }
 export const subjectName = (id: string) =>
   dataset.subjects.find((s) => s.id === id)?.name ?? id;

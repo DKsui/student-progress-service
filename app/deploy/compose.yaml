@@ -1,0 +1,92 @@
+name: kontur
+x-app-environment: &app-environment
+  KONTUR_ENV: production
+  KONTUR_DATA_DIR: /data
+  KONTUR_DEMO: "0"
+  KONTUR_HTTPS: "1"
+  KONTUR_PUBLIC_URL: https://${KONTUR_DOMAIN:?Set KONTUR_DOMAIN in .env}
+  KONTUR_ALLOWED_HOSTS: ${KONTUR_DOMAIN}
+  KONTUR_CSRF_TRUSTED_ORIGINS: https://${KONTUR_DOMAIN}
+  KONTUR_TRUST_PROXY: "1"
+  KONTUR_TRUSTED_PROXIES: ${KONTUR_NETWORK_SUBNET:-172.30.94.0/24},127.0.0.1/32
+  KONTUR_MAX_USERS: ${KONTUR_MAX_USERS:-1000}
+  KONTUR_UPLOAD_TOTAL_MB: ${KONTUR_UPLOAD_TOTAL_MB:-2048}
+  KONTUR_MIN_FREE_MB: ${KONTUR_MIN_FREE_MB:-512}
+  EMAIL_HOST: ${EMAIL_HOST:-}
+  EMAIL_PORT: ${EMAIL_PORT:-587}
+  EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+  EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
+  EMAIL_USE_TLS: ${EMAIL_USE_TLS:-1}
+  EMAIL_USE_SSL: ${EMAIL_USE_SSL:-0}
+  DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-}
+
+services:
+  app:
+    image: kontur:0.2.0
+    build:
+      context: ../..
+      dockerfile: app/deploy/Dockerfile
+    restart: unless-stopped
+    environment: *app-environment
+    volumes:
+      - kontur_data:/data
+      - kontur_backups:/backups
+    networks: [backend]
+    read_only: true
+    tmpfs: ["/tmp:size=128m,mode=1777"]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 100
+    mem_limit: 768m
+    healthcheck:
+      test: [CMD, python, -c, "import os,urllib.request; r=urllib.request.Request('http://127.0.0.1:8000/api/bootstrap',headers={'Host':os.environ['KONTUR_ALLOWED_HOSTS'],'X-Forwarded-Proto':'https'}); urllib.request.urlopen(r,timeout=5).close()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+  mail:
+    image: kontur:0.2.0
+    pull_policy: never
+    restart: unless-stopped
+    entrypoint: [python, app/backend/manage.py, deliver_mail, --loop]
+    environment: *app-environment
+    volumes: [kontur_data:/data]
+    networks: [backend]
+    depends_on:
+      app:
+        condition: service_healthy
+    read_only: true
+    tmpfs: ["/tmp:size=32m,mode=1777"]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 32
+    mem_limit: 256m
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    environment:
+      KONTUR_DOMAIN: ${KONTUR_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL in .env}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [backend]
+    depends_on:
+      app:
+        condition: service_healthy
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+
+volumes:
+  kontur_data:
+    name: ${KONTUR_DATA_VOLUME:-kontur_data}
+  kontur_backups:
+  caddy_data:
+  caddy_config:
+networks:
+  backend:
+    ipam:
+      config:
+        - subnet: ${KONTUR_NETWORK_SUBNET:-172.30.94.0/24}

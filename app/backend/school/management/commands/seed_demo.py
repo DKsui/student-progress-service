@@ -4,7 +4,7 @@ import runpy
 from pathlib import Path
 from django.conf import settings
 from django.contrib.auth.hashers import make_password
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils.dateparse import parse_datetime
 from school.catalog import SUBJECTS, BANK, MATH_OPTIONS
@@ -14,10 +14,12 @@ DEMO_PASSWORD = 'KonturDemo2026!'
 
 
 class Command(BaseCommand):
-    help = 'Добавить банк работ и, в режиме демо, вымышленные профили. Существующие данные не перезаписываются.'
+    help = 'Явно добавить учебный банк и вымышленные профили. Требуется KONTUR_DEMO=1 вне production.'
 
     @transaction.atomic
     def handle(self, *args, **options):
+        if not settings.DEMO_MODE or getattr(settings, 'PRODUCTION', False) or __import__('os').environ.get('KONTUR_ENV') == 'production':
+            raise CommandError('Демо отключено. Для отдельной учебной базы используйте npm run dev -- --demo.')
         app = Path(__file__).resolve().parents[4]
         source = runpy.run_path(str(app / 'scripts/generate_data.py'))
         rng = random.Random(20261231)
@@ -40,7 +42,7 @@ class Command(BaseCommand):
                         for position in range(6):
                             question, choices = questions[(position+variant)%6]
                             self.question(test, f'{tid}-q{position}', position, question, choices, rng)
-        if not settings.DEMO_MODE or User.objects.filter(is_demo=True).exists():
+        if User.objects.filter(is_demo=True).exists():
             self.stdout.write('Банк готов; существующие профили сохранены.')
             return
         data = json.loads((app / 'src/generated/demo.json').read_text())

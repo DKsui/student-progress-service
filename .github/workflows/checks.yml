@@ -1,0 +1,64 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # actions/checkout v7.0.1; pin the verified release commit, not a moving tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test the standard-library Python core
+        env:
+          PYTHONPATH: src
+        run: |
+          python3 -B -m unittest discover -s tests -v
+          python3 -B -m unittest discover -s app/tests -p 'test_*.py' -v
+      - name: Validate Compose and Caddy configuration
+        env:
+          KONTUR_DOMAIN: kontur.example
+          ACME_EMAIL: operator@kontur.example
+        run: |
+          docker compose --file app/deploy/compose.yaml config --quiet
+          docker run --rm --env KONTUR_DOMAIN --env ACME_EMAIL --volume "$PWD/app/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: Build the release image and frontend
+        run: docker build --tag kontur-ci --file app/deploy/Dockerfile .
+      - name: Test backend and verify migrations inside the image
+        run: |
+          docker run --rm --read-only --tmpfs /tmp:rw,mode=1777 --entrypoint python -e KONTUR_ENV=development -e KONTUR_DATA_DIR=/tmp/kontur-test kontur-ci app/backend/manage.py test school -v 1
+          docker run --rm --read-only --tmpfs /tmp:rw,mode=1777 --entrypoint python -e KONTUR_ENV=development -e KONTUR_DATA_DIR=/tmp/kontur-test kontur-ci app/backend/manage.py makemigrations --check --dry-run
+      - name: Start a fresh production container
+        run: >-
+          docker run --detach --name kontur-ci-smoke
+          --read-only --tmpfs /tmp:rw,mode=1777 --tmpfs /data:rw,mode=0700,uid=10001,gid=10001
+          --security-opt no-new-privileges --cap-drop ALL
+          --publish 127.0.0.1:18000:8000
+          --env KONTUR_PUBLIC_URL=https://kontur.example
+          --env KONTUR_ALLOWED_HOSTS=kontur.example
+          --env KONTUR_CSRF_TRUSTED_ORIGINS=https://kontur.example
+          --env KONTUR_HTTPS=1 --env KONTUR_TRUST_PROXY=1
+          --env KONTUR_TRUSTED_PROXIES=127.0.0.1/32
+          kontur-ci
+      - name: Verify the empty release and teacher-student workflow
+        run: docker exec --interactive kontur-ci-smoke python - < app/scripts/smoke_release.py
+      - name: Show container diagnostics on failure
+        if: failure()
+        run: docker logs kontur-ci-smoke
+      - name: Remove disposable container
+        if: always()
+        run: docker rm --force kontur-ci-smoke 2>/dev/null || true

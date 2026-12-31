@@ -1,18 +1,23 @@
 import json
+from datetime import timedelta
 from functools import wraps
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.password_validation import validate_password
-from django.core.cache import cache
-from django.core.exceptions import ValidationError
+from django.contrib.auth.tokens import default_token_generator
+from django.core.exceptions import ValidationError, RequestDataTooBig
 from django.core.validators import validate_email
 from django.db import IntegrityError, transaction
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
+from django.utils.encoding import force_str
+from django.utils.http import urlsafe_base64_decode
 from django.views.decorators.cache import never_cache
-from .models import User, Subject, Classroom, Membership, Test, Assignment, Attempt, Answer
-from .services import dataset_for, user_json
+from .models import (User, Subject, Classroom, Membership, Test, Assignment, Attempt, Answer,
+                     RateLimit, PasswordResetDelivery, invite_code, invite_expiry)
+from .services import dataset_for, user_json, teacher_test_filter
+from .security import allow_request, rate_key
 
 
 class ApiError(Exception):
@@ -42,6 +47,8 @@ def api(method, public=False):
                 return JsonResponse(fn(request, *args, **kwargs))
             except ApiError as error:
                 return JsonResponse({'error':error.message}, status=error.status)
+            except RequestDataTooBig:
+                return JsonResponse({'error':'Слишком большой запрос.'}, status=413)
             except ValidationError as error:
                 return JsonResponse({'error':' '.join(error.messages)}, status=400)
             except IntegrityError:
@@ -73,13 +80,26 @@ def find(query):
     return item
 
 
-def throttle(request, purpose):
-    # Локальный однопроцессный сервер. Для размещения требуется общий rate limiter.
-    key = f'{purpose}:{request.META.get("REMOTE_ADDR", "local")}'
-    count = cache.get(key, 0)
-    if count >= 40:
-        raise ApiError('Слишком много попыток. Попробуйте через 15 минут.', 429)
-    cache.set(key, count+1, 900)
+def throttle(request, purpose, limit=40, seconds=900, identity=None):
+    identity = identity if identity is not None else getattr(request, 'client_ip', request.META.get('REMOTE_ADDR', 'local'))
+    if not allow_request(purpose, identity, limit, seconds):
+        raise ApiError('Слишком много попыток. Попробуйте позже.', 429)
+
+
+def password_text(data):
+    # Spaces are meaningful password characters; never silently normalize them.
+    value = data.get('password', '')
+    if not isinstance(value, str) or not value.strip() or len(value) > 256:
+        raise ApiError('Введите пароль длиной до 256 символов.')
+    return value
+
+
+def invited_class(data):
+    code = text(data, 'invite_code', 32).upper()
+    classes = Classroom.objects.filter(invite_code=code, invite_expires_at__gt=timezone.now(), teacher__is_active=True)
+    if not settings.DEMO_MODE:
+        classes = classes.filter(teacher__is_demo=False)
+    return find(classes)
 
 
 @api('GET', public=True)
@@ -88,27 +108,29 @@ def bootstrap(request):
     if settings.DEMO_MODE:
         demo = [user_json(u) for u in User.objects.filter(is_demo=True).order_by('id')]
     return {'user':user_json(request.user) if request.user.is_authenticated else None,
-            'csrf':get_token(request), 'demo_profiles':demo, 'dataset':dataset_for(request.user)}
+            'csrf':get_token(request), 'demo_profiles':demo,
+            'password_reset_available':settings.PASSWORD_RESET_AVAILABLE, 'dataset':dataset_for(request.user)}
 
 
 @api('POST', public=True)
 def sign_in(request):
-    throttle(request, 'login')
-    email = text(request.payload, 'email').lower()
-    password = text(request.payload, 'password', 256)
+    throttle(request, 'login', limit=200)
+    email = text(request.payload, 'email', 150).lower()
+    throttle(request, 'login-account', limit=10, identity=email)
+    password = password_text(request.payload)
     user = authenticate(request, username=email, password=password)
-    if not user:
+    if not user or (user.is_demo and not settings.DEMO_MODE):
         raise ApiError('Неверный email или пароль.', 401)
+    RateLimit.objects.filter(pk=rate_key('login-account', email)).delete()
     login(request, user)
     return {'ok':True}
 
 
 @api('POST', public=True)
-@transaction.atomic
 def register(request):
     throttle(request, 'register')
     data = request.payload
-    email = text(data, 'email').lower()
+    email = text(data, 'email', 150).lower()
     validate_email(email)
     role = text(data, 'role')
     if role not in ['student', 'teacher']:
@@ -117,15 +139,16 @@ def register(request):
         raise ApiError('Аккаунт с таким email уже существует.')
     user = User(username=email, email=email, role=role,
                 first_name=text(data, 'first_name', 60), last_name=text(data, 'last_name', 60))
-    password = text(data, 'password', 256)
+    password = password_text(data)
     validate_password(password, user)
-    classroom = None
-    if role == 'student' and data.get('invite_code'):
-        classroom = find(Classroom.objects.filter(invite_code=text(data, 'invite_code', 10).upper()))
-    user.set_password(password)
-    user.save()
-    if classroom:
-        Membership.objects.create(classroom=classroom, student=user)
+    classroom = invited_class(data) if role == 'student' and data.get('invite_code') else None
+    with transaction.atomic():
+        if User.objects.count() >= settings.MAX_USERS:
+            raise ApiError('Регистрация временно закрыта: достигнут лимит аккаунтов сервера. Обратитесь к владельцу.', 409)
+        user.set_password(password)
+        user.save()
+        if classroom:
+            Membership.objects.create(classroom=classroom, student=user)
     login(request, user)
     return {'ok':True}
 
@@ -142,7 +165,8 @@ def create_class(request):
     subject = find(Subject.objects.filter(id=text(request.payload, 'subject_id')))
     name = text(request.payload, 'name', 50)
     classroom = Classroom.objects.create(teacher=request.user, subject=subject, name=f'{name} · {subject.name}')
-    return {'id':classroom.id, 'invite_code':classroom.invite_code}
+    return {'id':classroom.id, 'invite_code':classroom.invite_code,
+            'invite_expires_at':classroom.invite_expires_at.isoformat()}
 
 
 @api('POST')
@@ -150,7 +174,7 @@ def join_class(request):
     if request.user.role != 'student':
         raise ApiError('Присоединение доступно ученику.', 403)
     throttle(request, 'join')
-    classroom = find(Classroom.objects.filter(invite_code=text(request.payload, 'invite_code', 10).upper()))
+    classroom = invited_class(request.payload)
     Membership.objects.get_or_create(classroom=classroom, student=request.user)
     return {'id':classroom.id}
 
@@ -160,7 +184,8 @@ def join_class(request):
 def assign_work(request):
     teacher(request)
     classroom = find(Classroom.objects.filter(id=text(request.payload, 'class_id'), teacher=request.user))
-    test = find(Test.objects.filter(id=text(request.payload, 'test_id'), subject=classroom.subject))
+    test = find(Test.objects.select_for_update().filter(teacher_test_filter(request.user),
+                id=text(request.payload, 'test_id'), subject=classroom.subject))
     students = classroom.students.all()
     if request.payload.get('student_id'):
         students = students.filter(id=text(request.payload, 'student_id'))
@@ -218,3 +243,54 @@ def save_work(request, attempt_id):
 @transaction.atomic
 def submit_work(request, attempt_id):
     return record_answers(request, attempt_id, True)
+
+
+@api('POST')
+def rotate_invite(request, class_id):
+    teacher(request)
+    classroom = find(Classroom.objects.filter(id=class_id, teacher=request.user))
+    classroom.invite_code = invite_code()
+    classroom.invite_expires_at = invite_expiry()
+    classroom.save(update_fields=['invite_code', 'invite_expires_at'])
+    return {'invite_code':classroom.invite_code,
+            'invite_expires_at':classroom.invite_expires_at.isoformat()}
+
+
+@api('POST', public=True)
+def password_reset(request):
+    if not settings.PASSWORD_RESET_AVAILABLE:
+        raise ApiError('Восстановление пароля не настроено. Обратитесь к владельцу сервера.', 503)
+    throttle(request, 'password-reset', limit=10, seconds=3600)
+    email = text(request.payload, 'email', 150).lower()
+    validate_email(email)
+    allowed = allow_request('password-reset-email', email, limit=3, seconds=3600)
+    # Queue the same payload for existing and unknown accounts; SMTP runs off-request.
+    if allowed:
+        with transaction.atomic():
+            if PasswordResetDelivery.objects.filter(processed_at__isnull=True).count() < 1000:
+                PasswordResetDelivery.objects.create(email=email)
+    return {'ok':True, 'message':'Если аккаунт существует, письмо с инструкцией будет отправлено на указанный email.'}
+
+
+@api('POST', public=True)
+def password_reset_confirm(request):
+    throttle(request, 'password-reset-confirm', limit=30)
+    try:
+        uid = force_str(urlsafe_base64_decode(text(request.payload, 'uid', 100)))
+    except (ValueError, UnicodeDecodeError, OverflowError):
+        raise ApiError('Ссылка недействительна или устарела.')
+    token = text(request.payload, 'token', 150)
+    with transaction.atomic():
+        users = User.objects.select_for_update().filter(pk=uid, is_active=True)
+        if not settings.DEMO_MODE:
+            users = users.filter(is_demo=False)
+        user = users.first()
+        if user is None or not default_token_generator.check_token(user, token):
+            raise ApiError('Ссылка недействительна или устарела.')
+        password = password_text(request.payload)
+        validate_password(password, user)
+        user.set_password(password)
+        user.save(update_fields=['password'])
+    # Django session authentication hashes invalidate all earlier logged-in sessions.
+    logout(request)
+    return {'ok':True}

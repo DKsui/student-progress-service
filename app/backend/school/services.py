@@ -1,5 +1,7 @@
 """Отбор разрешённых данных и адаптер существующего Python-расчёта к ORM."""
 from collections import defaultdict
+from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
 from student_progress.report import build_report
 from .models import User, Subject, Classroom, Membership, Test, Question, Assignment, Attempt, Answer
@@ -14,6 +16,19 @@ def task_json(question):
     # Ключи правильных ответов никогда не отправляются в браузер.
     return {'id': question.id, 'title': question.title, 'order': question.order,
             'options': question.options, 'correct': None, 'answer': ''}
+
+
+def teacher_test_filter(user):
+    visible = Q(owner=user)
+    if settings.DEMO_MODE:
+        visible |= Q(owner__isnull=True)
+    return visible
+
+
+def attachment_json(attachment):
+    return {'id': attachment.id, 'name': attachment.name, 'mime': attachment.mime,
+            'size': attachment.size, 'kind': attachment.kind,
+            'url': f'/api/attachments/{attachment.id}'}
 
 
 def dataset_for(user):
@@ -31,7 +46,12 @@ def dataset_for(user):
     users = {m.student_id: user_json(m.student) for m in members}
     users[user.id] = user_json(user)
     assignments = list(Assignment.objects.filter(classroom__in=classes, student_id__in=users).select_related('test').order_by('assigned_at', 'id'))
-    tests = list(Test.objects.all().select_related('subject').prefetch_related('questions')) if user.role=='teacher' else list(Test.objects.filter(assignment__in=assignments).distinct().prefetch_related('questions'))
+    assigned_test_ids = {a.test_id for a in assignments}
+    if user.role == 'teacher':
+        test_query = Test.objects.filter(teacher_test_filter(user) | Q(id__in=assigned_test_ids))
+    else:
+        test_query = Test.objects.filter(id__in=assigned_test_ids)
+    tests = list(test_query.select_related('subject').prefetch_related('questions', 'attachments'))
     question_map = {q.id:q for t in tests for q in t.questions.all()}
     attempts = list(Attempt.objects.filter(assignment__in=assignments).prefetch_related('answers'))
     attempts_by_assignment = defaultdict(list)
@@ -65,7 +85,9 @@ def dataset_for(user):
         for work in report['tests']:
             test = tests_by_id[work['test_id']]
             selected = answer_maps.get(work['attempt_id'], {})
-            work.update(topic=test.topic, subject_id=test.subject_id,
+            work.update(topic=test.topic, subject_id=test.subject_id, description=test.description,
+                        attachments=[attachment_json(a) for a in test.attachments.all()],
+                        editable=False,
                         assigned_at=assignment_map[work['assignment_id']].assigned_at.isoformat())
             work['tasks'] = []
             for q in test.questions.all():
@@ -86,8 +108,13 @@ def dataset_for(user):
         reports.append(report)
     catalog = []
     if user.role == 'teacher':
+        assigned_catalog_ids = set(Assignment.objects.filter(test__in=tests).values_list('test_id', flat=True))
         catalog = [{'test_id':t.id, 'title':t.title, 'topic':t.topic, 'subject_id':t.subject_id,
-                    'tasks_total':len(t.questions.all()), 'tasks':[task_json(q) for q in t.questions.all()]} for t in tests]
+                    'description':t.description, 'attachments':[attachment_json(a) for a in t.attachments.all()],
+                    'editable':t.owner_id == user.id and t.id not in assigned_catalog_ids,
+                    'tasks_total':len(t.questions.all()), 'tasks':[task_json(q) for q in t.questions.all()]}
+                   for t in tests if t.owner_id == user.id or (settings.DEMO_MODE and t.owner_id is None)]
     return {**empty, 'users':list(users.values()), 'memberships':memberships, 'reports':reports, 'catalog':catalog,
             'classes':[{'id':c.id, 'name':c.name, 'teacher_id':c.teacher_id, 'subject_id':c.subject_id,
-                        **({'invite_code':c.invite_code} if user.role=='teacher' else {})} for c in classes]}
+                        **({'invite_code':c.invite_code, 'invite_expires_at':c.invite_expires_at.isoformat()}
+                           if user.role=='teacher' else {})} for c in classes]}
