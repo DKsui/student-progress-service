@@ -22,6 +22,8 @@ from student_progress.server import create_app
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = PROJECT_ROOT / "data"
+TOKENS = {"u-900": "test-only-teacher-900-" + "a" * 32,
+          "u-901": "test-only-teacher-901-" + "b" * 32}
 
 
 class QuietRequestHandler(WSGIRequestHandler):
@@ -39,7 +41,7 @@ class HttpApiTests(unittest.TestCase):
         self.server = make_server(
             "127.0.0.1",
             0,
-            create_app(self.data),
+            create_app(self.data, tokens=TOKENS),
             handler_class=QuietRequestHandler,
         )
         self.thread = threading.Thread(
@@ -57,8 +59,9 @@ class HttpApiTests(unittest.TestCase):
         self.thread.join(timeout=3)
         self.server.server_close()
 
-    def request_json(self, path, method="GET"):
-        request = Request(self.base_url + path, method=method)
+    def request_json(self, path, method="GET", token=TOKENS["u-900"], scheme="Bearer"):
+        headers = {} if token is None else {"Authorization": f"{scheme} {token}"}
+        request = Request(self.base_url + path, method=method, headers=headers)
         try:
             response = self.client.open(request, timeout=3)
         except HTTPError as error:
@@ -72,7 +75,7 @@ class HttpApiTests(unittest.TestCase):
             return response.status, json.loads(raw), response.headers
 
     def test_health(self):
-        status, body, headers = self.request_json("/health")
+        status, body, headers = self.request_json("/health", token=None)
         self.assertEqual(status, 200)
         self.assertEqual(body, {"status": "ok"})
 
@@ -84,7 +87,8 @@ class HttpApiTests(unittest.TestCase):
         ]:
             with self.subTest(user_id=user_id):
                 status, body, headers = self.request_json(
-                    f"/report?user_id={user_id}&class_id={class_id}"
+                    f"/report?user_id={user_id}&class_id={class_id}",
+                    token=TOKENS["u-901" if class_id == "c-11" else "u-900"],
                 )
                 self.assertEqual(status, 200)
                 self.assertEqual(body["user"]["user_id"], user_id)
@@ -97,6 +101,32 @@ class HttpApiTests(unittest.TestCase):
                     },
                 )
                 self.assertEqual(len(body["tests"]), total)
+
+    def test_missing_unknown_and_wrong_scheme_tokens_are_unauthorized(self):
+        for token, scheme in [(None, "Bearer"), ("unknown", "Bearer"),
+                              (TOKENS["u-900"], "Basic"), ("", "Bearer")]:
+            with self.subTest(token_present=token is not None, scheme=scheme):
+                status, body, headers = self.request_json(
+                    "/report?user_id=u-101&class_id=c-10", token=token, scheme=scheme
+                )
+                self.assertEqual(status, 401)
+                self.assertEqual(headers["WWW-Authenticate"], "Bearer")
+                self.assertEqual(body, {"error": "Нужен корректный Bearer-токен учителя"})
+
+    def test_teachers_cannot_access_each_others_classes(self):
+        for teacher_id, user_id, class_id in [("u-900", "u-103", "c-11"),
+                                             ("u-901", "u-101", "c-10")]:
+            with self.subTest(teacher_id=teacher_id):
+                status, body, headers = self.request_json(
+                    f"/report?user_id={user_id}&class_id={class_id}",
+                    token=TOKENS[teacher_id],
+                )
+                self.assertEqual(status, 403)
+                self.assertEqual(body, {"error": "Нет доступа к этому классу"})
+
+    def test_authentication_precedes_parameter_validation(self):
+        status, body, headers = self.request_json("/report", token=None)
+        self.assertEqual(status, 401)
 
     def test_missing_empty_duplicate_and_unknown_parameters(self):
         for query in [
@@ -190,7 +220,7 @@ class ServerCommandTests(unittest.TestCase):
             result = self.run_server("--help", cwd=folder)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, "")
-        for option in ("--host", "--port", "--data-dir", "--log-file"):
+        for option in ("--host", "--port", "--data-dir", "--log-file", "--auth-file"):
             self.assertIn(option, result.stdout)
 
     def test_invalid_port(self):
@@ -208,16 +238,35 @@ class ServerCommandTests(unittest.TestCase):
         self.assertIn("Ошибка запуска сервера:", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
 
+    def test_missing_or_invalid_auth_configuration_stops_startup(self):
+        with TemporaryDirectory() as folder:
+            auth_file = Path(folder) / "auth.json"
+            log_file = Path(folder) / "requests.jsonl"
+            for content in [None, "not json", json.dumps({"u-101": "x" * 43})]:
+                with self.subTest(content=content):
+                    if content is not None:
+                        auth_file.write_text(content, encoding="utf-8")
+                    result = self.run_server(
+                        "--auth-file", str(auth_file), "--log-file", str(log_file)
+                    )
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("Ошибка запуска сервера:", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+                    self.assertFalse(log_file.exists())
+
     def test_server_command_answers_requests_and_stops_on_interrupt(self):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         log_file = Path(temporary.name) / "requests.jsonl"
+        auth_file = Path(temporary.name) / "auth.json"
+        auth_file.write_text(json.dumps(TOKENS), encoding="utf-8")
         environment = dict(os.environ)
         environment["PYTHONPATH"] = str(PROJECT_ROOT / "src")
         process = subprocess.Popen(
             [
                 sys.executable, "-B", "-m", "student_progress.server",
                 "--port", "0", "--log-file", str(log_file),
+                "--auth-file", str(auth_file),
             ],
             cwd=PROJECT_ROOT,
             env=environment,
@@ -252,9 +301,11 @@ class ServerCommandTests(unittest.TestCase):
         client = build_opener(ProxyHandler({}))
         with client.open(base_url + "/health", timeout=3) as response:
             self.assertEqual(json.loads(response.read()), {"status": "ok"})
-        with client.open(
-            base_url + "/report?user_id=u-101&class_id=c-10", timeout=3
-        ) as response:
+        query = Request(
+            base_url + "/report?user_id=u-101&class_id=c-10",
+            headers={"Authorization": f"Bearer {TOKENS['u-900']}"},
+        )
+        with client.open(query, timeout=3) as response:
             report = json.loads(response.read())
             self.assertEqual(report["progress"]["accuracy_average_percent"], 75.0)
         process.send_signal(signal.SIGINT)

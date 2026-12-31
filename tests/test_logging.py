@@ -25,6 +25,7 @@ from student_progress.server import create_app
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = PROJECT_ROOT / "data"
+TEST_TOKEN = "test-only-secret-" + "a" * 32
 
 
 def sample_event(status=200, duration=1.0, path="/report", error=None):
@@ -67,7 +68,7 @@ class RequestLoggingTests(unittest.TestCase):
             diagnostics = io.StringIO()
             try:
                 with make_server(
-                    "127.0.0.1", 0, create_app(data, logger),
+                    "127.0.0.1", 0, create_app(data, logger, {"u-900": TEST_TOKEN}),
                     handler_class=QuietRequestHandler,
                 ) as server:
                     thread = threading.Thread(
@@ -78,11 +79,11 @@ class RequestLoggingTests(unittest.TestCase):
                     thread.start()
                     base_url = f"http://127.0.0.1:{server.server_port}"
 
-                    def request(route, method="GET"):
+                    def request(route, method="GET", token=TEST_TOKEN):
                         query = Request(
                             base_url + route,
                             method=method,
-                            headers={"Authorization": "Bearer test-only-secret"},
+                            headers={"Authorization": f"Bearer {token}"},
                         )
                         try:
                             response = client.open(query, timeout=3)
@@ -100,6 +101,8 @@ class RequestLoggingTests(unittest.TestCase):
                                 request("/report"),
                                 request("/missing"),
                                 request("/report", "POST"),
+                                request("/report?user_id=u-101&class_id=c-10", token="unknown"),
+                                request("/report?user_id=u-103&class_id=c-11"),
                             ]
                             data["task_results_by_attempt"]["at-001"][0]["is_correct"] = "2"
                             observed.append(
@@ -111,11 +114,12 @@ class RequestLoggingTests(unittest.TestCase):
             finally:
                 close_request_logger(logger)
 
-            self.assertEqual(observed, [200, 200, 400, 404, 405, 500])
+            self.assertEqual(observed, [200, 200, 400, 404, 405, 401, 403, 500])
             text = path.read_text(encoding="utf-8")
             self.assertNotIn("test-only-secret", text)
             events = [json.loads(line) for line in text.splitlines()]
-            self.assertEqual(len(events), 6)
+            self.assertNotIn("unknown", text)
+            self.assertEqual(len(events), 8)
             self.assertEqual([event["status"] for event in events], observed)
             for event in events:
                 self.assertEqual(
@@ -131,19 +135,19 @@ class RequestLoggingTests(unittest.TestCase):
             self.assertTrue(all(isinstance(event["error"], str) for event in events[2:]))
             self.assertIn("Некорректный is_correct", events[-1]["error"])
             summary = analyze_log(path)
-            self.assertEqual(summary["requests_total"], 6)
+            self.assertEqual(summary["requests_total"], 8)
             self.assertEqual(
                 summary["status_counts"],
-                {"200": 2, "400": 1, "404": 1, "405": 1, "500": 1},
+                {"200": 2, "400": 1, "404": 1, "405": 1, "401": 1, "403": 1, "500": 1},
             )
-            self.assertEqual(summary["client_errors"], 3)
+            self.assertEqual(summary["client_errors"], 5)
             self.assertEqual(summary["server_errors"], 1)
             self.assertEqual(
-                summary["path_counts"], {"/health": 1, "/missing": 1, "/report": 4}
+                summary["path_counts"], {"/health": 1, "/missing": 1, "/report": 6}
             )
             self.assertEqual(
                 summary["average_duration_ms"],
-                round(sum(event["duration_ms"] for event in events) / 6, 3),
+                round(sum(event["duration_ms"] for event in events) / 8, 3),
             )
 
 

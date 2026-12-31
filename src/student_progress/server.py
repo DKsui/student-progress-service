@@ -9,6 +9,13 @@ from time import perf_counter
 from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
 
+from student_progress.auth import (
+    AuthenticationError,
+    AuthorizationError,
+    authenticate,
+    authorize_class,
+    load_tokens,
+)
 from student_progress.loader import load_data
 from student_progress.report import RequestError, build_report
 from student_progress.request_logging import (
@@ -55,8 +62,10 @@ def parse_report_params(query: str) -> tuple[str, str]:
     return params["user_id"][0], params["class_id"][0]
 
 
-def create_app(data: dict, logger=None):
+def create_app(data: dict, logger=None, tokens=None):
     """Создать WSGI-приложение с уже загруженными данными."""
+    tokens = dict(tokens or {})
+
     def handle_request(environ, start_response, context):
         if environ["REQUEST_METHOD"] != "GET":
             context["error"] = "Поддерживается только метод GET"
@@ -77,9 +86,24 @@ def create_app(data: dict, logger=None):
             )
 
         try:
+            teacher_id = authenticate(environ.get("HTTP_AUTHORIZATION", ""), tokens)
             user_id, class_id = parse_report_params(environ.get("QUERY_STRING", ""))
+            authorize_class(data, teacher_id, class_id)
             report = build_report(data, user_id, class_id)
             return json_response(start_response, HTTPStatus.OK, report)
+        except AuthenticationError as error:
+            context["error"] = str(error)
+            return json_response(
+                start_response,
+                HTTPStatus.UNAUTHORIZED,
+                {"error": str(error)},
+                headers=[("WWW-Authenticate", "Bearer")],
+            )
+        except AuthorizationError as error:
+            context["error"] = str(error)
+            return json_response(
+                start_response, HTTPStatus.FORBIDDEN, {"error": str(error)}
+            )
         except RequestError as error:
             context["error"] = str(error)
             return json_response(
@@ -124,6 +148,7 @@ def main() -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
+    parser.add_argument("--auth-file", type=Path, default=Path("auth.local.json"))
     parser.add_argument("--log-file", type=Path, default=Path("logs/requests.jsonl"))
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
@@ -132,8 +157,9 @@ def main() -> int:
     logger = None
     try:
         data = load_data(args.data_dir)
+        tokens = load_tokens(args.auth_file, data)
         logger = create_request_logger(args.log_file)
-        application = create_app(data, logger)
+        application = create_app(data, logger, tokens)
         with make_server(args.host, args.port, application) as server:
             host, port = server.server_address[:2]
             print(f"Сервер: http://{host}:{port}", flush=True)
