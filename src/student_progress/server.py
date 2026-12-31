@@ -2,13 +2,20 @@ import argparse
 import csv
 import json
 import sys
+from datetime import datetime, timezone
 from http import HTTPStatus
 from pathlib import Path
+from time import perf_counter
 from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
 
 from student_progress.loader import load_data
 from student_progress.report import RequestError, build_report
+from student_progress.request_logging import (
+    close_request_logger,
+    create_request_logger,
+    log_request,
+)
 
 
 def json_response(start_response, status: HTTPStatus, payload: dict, headers=None):
@@ -48,10 +55,11 @@ def parse_report_params(query: str) -> tuple[str, str]:
     return params["user_id"][0], params["class_id"][0]
 
 
-def create_app(data: dict):
+def create_app(data: dict, logger=None):
     """Создать WSGI-приложение с уже загруженными данными."""
-    def application(environ, start_response):
+    def handle_request(environ, start_response, context):
         if environ["REQUEST_METHOD"] != "GET":
+            context["error"] = "Поддерживается только метод GET"
             return json_response(
                 start_response,
                 HTTPStatus.METHOD_NOT_ALLOWED,
@@ -63,6 +71,7 @@ def create_app(data: dict):
         if path == "/health":
             return json_response(start_response, HTTPStatus.OK, {"status": "ok"})
         if path != "/report":
+            context["error"] = "Адрес не найден"
             return json_response(
                 start_response, HTTPStatus.NOT_FOUND, {"error": "Адрес не найден"}
             )
@@ -72,16 +81,40 @@ def create_app(data: dict):
             report = build_report(data, user_id, class_id)
             return json_response(start_response, HTTPStatus.OK, report)
         except RequestError as error:
+            context["error"] = str(error)
             return json_response(
                 start_response, HTTPStatus.BAD_REQUEST, {"error": str(error)}
             )
         except Exception as error:
+            context["error"] = str(error)
             print(f"Ошибка обработки запроса: {error}", file=sys.stderr)
             return json_response(
                 start_response,
                 HTTPStatus.INTERNAL_SERVER_ERROR,
                 {"error": "Внутренняя ошибка сервера"},
             )
+
+    def application(environ, start_response):
+        started = perf_counter()
+        timestamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+        context = {"status": 500, "error": None}
+
+        def capture_response(status, headers, exc_info=None):
+            context["status"] = int(status.split(" ", 1)[0])
+            return start_response(status, headers, exc_info)
+
+        try:
+            return handle_request(environ, capture_response, context)
+        finally:
+            event = {
+                "timestamp": timestamp,
+                "method": environ["REQUEST_METHOD"],
+                "path": environ["PATH_INFO"],
+                "status": context["status"],
+                "duration_ms": round((perf_counter() - started) * 1000, 3),
+                "error": context["error"],
+            }
+            log_request(logger, event)
 
     return application
 
@@ -91,13 +124,16 @@ def main() -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
+    parser.add_argument("--log-file", type=Path, default=Path("logs/requests.jsonl"))
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("--port должен быть от 0 до 65535")
 
+    logger = None
     try:
         data = load_data(args.data_dir)
-        application = create_app(data)
+        logger = create_request_logger(args.log_file)
+        application = create_app(data, logger)
         with make_server(args.host, args.port, application) as server:
             host, port = server.server_address[:2]
             print(f"Сервер: http://{host}:{port}", flush=True)
@@ -112,6 +148,8 @@ def main() -> int:
     except (OSError, ValueError, csv.Error) as error:
         print(f"Ошибка запуска сервера: {error}", file=sys.stderr)
         return 1
+    finally:
+        close_request_logger(logger)
 
     return 0
 

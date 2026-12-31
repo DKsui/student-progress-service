@@ -190,7 +190,7 @@ class ServerCommandTests(unittest.TestCase):
             result = self.run_server("--help", cwd=folder)
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, "")
-        for option in ("--host", "--port", "--data-dir"):
+        for option in ("--host", "--port", "--data-dir", "--log-file"):
             self.assertIn(option, result.stdout)
 
     def test_invalid_port(self):
@@ -209,10 +209,16 @@ class ServerCommandTests(unittest.TestCase):
         self.assertNotIn("Traceback", result.stderr)
 
     def test_server_command_answers_requests_and_stops_on_interrupt(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        log_file = Path(temporary.name) / "requests.jsonl"
         environment = dict(os.environ)
         environment["PYTHONPATH"] = str(PROJECT_ROOT / "src")
         process = subprocess.Popen(
-            [sys.executable, "-B", "-m", "student_progress.server", "--port", "0"],
+            [
+                sys.executable, "-B", "-m", "student_progress.server",
+                "--port", "0", "--log-file", str(log_file),
+            ],
             cwd=PROJECT_ROOT,
             env=environment,
             stdout=subprocess.PIPE,
@@ -256,6 +262,9 @@ class ServerCommandTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, stderr)
         self.assertIn("Сервер остановлен", stdout)
         self.assertNotIn("Traceback", stderr)
+        events = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([event["path"] for event in events], ["/health", "/report"])
+        self.assertEqual([event["status"] for event in events], [200, 200])
 
 
 if __name__ == "__main__":
