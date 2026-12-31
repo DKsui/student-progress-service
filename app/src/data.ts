@@ -1,5 +1,3 @@
-import dataUrl from "./generated/demo.json?url";
-
 export type Role = "teacher" | "student";
 export type Status = "completed" | "in_progress" | "not_started";
 export interface User {
@@ -7,17 +5,23 @@ export interface User {
   role: Role;
   first_name: string;
   last_name: string;
+  email: string;
+  is_demo: boolean;
 }
 export interface Classroom {
   id: string;
   name: string;
   teacher_id: string;
+  subject_id: string;
+  invite_code?: string;
 }
 export interface Task {
   id: string;
   title: string;
   order: number;
   correct: boolean | null;
+  options: { id: string; text: string }[];
+  answer: string;
 }
 export interface Attempt {
   id: string;
@@ -27,6 +31,12 @@ export interface Attempt {
   correct: number;
   answered: number;
   total: number;
+  answers: {
+    task_id: string;
+    value: string;
+    correct: boolean | null;
+    legacy: boolean;
+  }[];
 }
 export interface Work {
   assignment_id: string;
@@ -42,7 +52,13 @@ export interface Work {
   assigned_at: string;
   attempts: Attempt[];
   tasks: Task[];
+  subject_id: string;
+  active_attempt: Attempt | null;
 }
+export type LibraryTest = Pick<
+  Work,
+  "test_id" | "title" | "topic" | "subject_id" | "tasks_total" | "tasks"
+>;
 export interface Report {
   user: { user_id: string; full_name: string; class_id: string };
   progress: {
@@ -63,24 +79,57 @@ interface Dataset {
   classes: Classroom[];
   memberships: { class_id: string; user_id: string }[];
   reports: Report[];
+  subjects: { id: string; name: string; symbol: string }[];
+  catalog: LibraryTest[];
 }
 export let dataset: Dataset;
+export let currentUser: User | null = null;
+export let demoProfiles: User[] = [];
+let csrf = "";
 let pending: Promise<void> | null = null;
-export function loadDataset(): Promise<void> {
-  if (dataset) return Promise.resolve();
+export function loadDataset(force = false): Promise<void> {
+  if (dataset && !force) return Promise.resolve();
+  if (force && pending) return pending.then(() => loadDataset(true));
   if (!pending)
-    pending = fetch(dataUrl)
+    pending = fetch("/api/bootstrap", {
+      credentials: "same-origin",
+      cache: "no-store",
+    })
       .then(async (response) => {
-        if (!response.ok)
-          throw new Error("Не удалось загрузить демонстрационные данные");
-        dataset = (await response.json()) as Dataset;
+        if (!response.ok) throw new Error("Не удалось подключиться к серверу");
+        const payload = await response.json();
+        dataset = payload.dataset;
+        currentUser = payload.user;
+        demoProfiles = payload.demo_profiles;
+        csrf = payload.csrf;
+        window.dispatchEvent(new Event("kontur-refresh"));
       })
-      .catch((error) => {
+      .finally(() => {
         pending = null;
-        throw error;
       });
   return pending;
 }
+export async function api<T = { ok: boolean }>(
+  path: string,
+  body: unknown = {},
+): Promise<T> {
+  const response = await fetch(`/api/${path}`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+    body: JSON.stringify(body),
+  });
+  const result = await response
+    .json()
+    .catch(() => ({ error: "Сервер недоступен. Попробуйте ещё раз." }));
+  if (!response.ok) {
+    if (response.status === 401 && path !== "login") await loadDataset(true);
+    throw new Error(result.error ?? "Не удалось выполнить действие");
+  }
+  return result as T;
+}
+export const subjectName = (id: string) =>
+  dataset.subjects.find((s) => s.id === id)?.name ?? id;
 export const fullName = (user: User) => `${user.first_name} ${user.last_name}`;
 export const initials = (name: string) =>
   name
@@ -157,7 +206,15 @@ export function exportRoster(reports: Report[]) {
     "\ufeff" +
     rows
       .map((row) =>
-        row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(";"),
+        row
+          .map((cell) => {
+            const value =
+              typeof cell === "string" && /^[=+@\-\t\r]/.test(cell)
+                ? "'" + cell
+                : String(cell);
+            return `"${value.replaceAll('"', '""')}"`;
+          })
+          .join(";"),
       )
       .join("\r\n");
   const url = URL.createObjectURL(

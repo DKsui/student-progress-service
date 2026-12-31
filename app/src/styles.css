@@ -2822,3 +2822,274 @@ tbody tr:hover {
     top: 62px;
   }
 }
+
+/* Account forms and server-backed classroom workflows. */
+.logout-button {
+  background: #e8eee4;
+  color: #234d40;
+  border-color: #b7c8ab;
+  min-height: 38px;
+  padding: 8px 14px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.stack-form {
+  display: grid;
+  gap: 16px;
+}
+.stack-form label {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.stack-form input,
+.stack-form select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid #d5ded2;
+  border-radius: 9px;
+  background: #fff;
+  padding: 10px 12px;
+  color: #263d32;
+  font: inherit;
+}
+.form-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.form-error {
+  background: #fff0ec;
+  color: #963b29;
+  border: 1px solid #eed1c8;
+  padding: 12px 16px;
+  border-radius: 9px;
+  font-size: 13px;
+  margin-block: 10px;
+}
+.form-success {
+  background: #edf5e6;
+  color: #375929;
+  padding: 12px 16px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.form-hint,
+.auth-note,
+.saved-answer {
+  font-size: 12px;
+  color: #61745d;
+  line-height: 1.65;
+}
+.auth-tabs {
+  margin: 20px 0;
+}
+.auth-tabs button {
+  flex: 1;
+  font-size: 12px;
+}
+.auth-note {
+  margin-top: 20px;
+}
+.login-form-area {
+  padding-block: 35px;
+}
+.action-panel {
+  padding: 24px;
+  margin-bottom: 24px;
+}
+.action-panel summary {
+  cursor: pointer;
+  font-size: 16px;
+  font-weight: 600;
+}
+.action-panel[open] summary,
+.action-panel h2 {
+  margin-bottom: 18px;
+}
+.action-panel .stack-form {
+  max-width: 720px;
+  margin-top: 16px;
+}
+.action-panel .button {
+  justify-self: start;
+}
+.invite-banner {
+  padding: 16px 20px;
+  margin-bottom: 22px;
+  background: #eaf2e4;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.invite-banner code {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  margin-left: 12px;
+  user-select: all;
+}
+.invite-banner span {
+  display: block;
+  color: #58714d;
+  margin-top: 8px;
+}
+.subject-picker {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+}
+.subject-picker button {
+  transition:
+    box-shadow 0.16s,
+    transform 0.16s;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  padding: 13px 15px;
+  border: 1px solid #d7dfd1;
+  background: white;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.subject-picker button.active {
+  background: #204e40;
+  color: #fff;
+  border-color: #204e40;
+}
+.subject-picker small {
+  opacity: 0.8;
+}
+.subject-label {
+  display: inline-block;
+  font-size: 12px;
+  color: #557548;
+  margin-bottom: 10px;
+}
+.preview-options {
+  list-style: disc;
+  padding-left: 20px;
+  font-size: 13px;
+  color: #5a7053;
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+.work-actions {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 22px;
+}
+.work-actions span {
+  color: #65775c;
+  font-size: 12px;
+}
+.attempt-button {
+  display: block;
+  text-align: left;
+  width: 100%;
+  color: inherit;
+  padding: 16px 10px;
+  border-radius: 9px;
+}
+.attempt-button.active {
+  background: #ecf4e7;
+}
+.runner {
+  padding: 28px;
+}
+.runner fieldset {
+  border: 0;
+  padding: 0;
+  margin: 32px 0;
+}
+.runner legend {
+  font-weight: 600;
+  font-size: 16px;
+  line-height: 1.6;
+  margin-bottom: 16px;
+}
+.answer-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  margin: 8px 0;
+  border: 1px solid #d9e2d4;
+  border-radius: 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.answer-option.selected {
+  background: #edf5e7;
+  border-color: #709b5d;
+}
+.answer-option input {
+  accent-color: #285d46;
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+.form-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+@media (max-width: 760px) {
+  .topbar .demo-chip,
+  .refresh-button {
+    display: none;
+  }
+  .topbar-right {
+    gap: 8px !important;
+  }
+  .topbar > div:first-child {
+    min-width: 0;
+  }
+  .breadcrumb {
+    font-size: 0;
+    min-width: 0;
+  }
+  .breadcrumb > svg {
+    display: none;
+  }
+  .breadcrumb b {
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .logout-button {
+    padding: 8px 10px;
+  }
+  .work-actions {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .subject-picker {
+    gap: 7px;
+  }
+  .subject-picker button {
+    padding: 10px 12px;
+    font-size: 12px;
+  }
+  .runner,
+  .action-panel {
+    padding: 20px 16px;
+  }
+  .form-columns {
+    grid-template-columns: 1fr;
+  }
+  .invite-banner code {
+    display: block;
+    margin: 8px 0;
+  }
+}

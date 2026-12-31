@@ -28,8 +28,9 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: "npm run dev -- --port 5178",
+    command: "npm run dev -- --port 5178 --api-port 8002 --isolated",
     url: "http://127.0.0.1:5178",
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
+    timeout: 120000,
   },
 });

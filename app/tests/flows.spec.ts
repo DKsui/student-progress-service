@@ -10,8 +10,12 @@ async function login(page: Page, role = "teacher", id = "u-900") {
       .click();
   await page.getByLabel("Демонстрационный профиль").selectOption(id);
   await page.getByRole("button", { name: "Войти в демо" }).click();
+  await expect(
+    page.getByRole("button", { name: "Выйти", exact: true }),
+  ).toBeVisible();
 }
 async function navigate(page: Page, label: string) {
+  await expect(page.locator(".app-shell")).toBeVisible();
   const menu = page.getByRole("button", { name: "Открыть меню", exact: true });
   if (await menu.isVisible()) await menu.click();
   await page
@@ -53,7 +57,9 @@ test("teacher explores a class, searches a student and opens a result", async ({
   await page.locator(".work-row").first().click();
   await expect(page.locator(".task-row")).toHaveCount(6);
   await expect(
-    page.getByText("Введённые ответы не сохранены.", { exact: false }),
+    page.getByText("Новые попытки сохраняют выбранные ответы.", {
+      exact: false,
+    }),
   ).toBeVisible();
   await page.goBack();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
@@ -127,15 +133,13 @@ test("the demo routing respects the selected profile and can switch users", asyn
 }) => {
   await login(page, "teacher", "u-901");
   await expect(page.locator(".class-card").first()).toContainText(
-    "7В · Математика",
+    "7В · Физика",
   );
   await page.goto("/#/class/c-10");
   await expect(
     page.getByRole("heading", { name: "Вернёмся в своё пространство." }),
   ).toBeVisible();
-  const menu = page.getByRole("button", { name: "Открыть меню", exact: true });
-  if (await menu.isVisible()) await menu.click();
-  await page.getByRole("button", { name: "Сменить профиль" }).click();
+  await page.getByRole("button", { name: "Выйти", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Начнём с вас" }),
   ).toBeVisible();
@@ -145,7 +149,7 @@ test("library search and question preview work", async ({ page }) => {
   await login(page);
   await navigate(page, "Библиотека работ");
   await page.getByLabel("Поиск теста").fill("дроби");
-  await expect(page.locator(".test-card")).toHaveCount(2);
+  await expect(page.locator(".test-card")).toHaveCount(3);
   await page.locator(".test-card").first().click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "Обыкновенные дроби",
@@ -157,7 +161,9 @@ test("about dialog has keyboard dismissal and the page has no horizontal overflo
   page,
 }) => {
   await login(page);
-  await page.getByRole("button", { name: "Демо", exact: true }).click();
+  await page
+    .getByRole("button", { name: "О данных и расчётах", exact: true })
+    .click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -172,51 +178,73 @@ test("screens render without browser errors", async ({ page }, testInfo) => {
   page.on("pageerror", (e) => errors.push(e.message));
   await mkdir(".screenshots", { recursive: true });
   await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "Начнём с вас" }),
+  ).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({
     path: `.screenshots/${testInfo.project.name}-login.png`,
     fullPage: true,
+    animations: "disabled",
   });
   await page.getByRole("button", { name: "Войти в демо" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Всё важное — перед вами." }),
+  ).toBeVisible();
   await page.screenshot({
     path: `.screenshots/${testInfo.project.name}-overview.png`,
     fullPage: true,
+    animations: "disabled",
   });
+  await navigate(page, "Библиотека работ");
+  await page.getByRole("button", { name: "F Физика 8", exact: true }).click();
+  await expect(page.locator(".test-card")).toHaveCount(8);
+  await page.screenshot({
+    path: `.screenshots/${testInfo.project.name}-library.png`,
+    animations: "disabled",
+  });
+  await navigate(page, "Обзор");
   await page.locator(".class-card").first().click();
   await page.screenshot({
     path: `.screenshots/${testInfo.project.name}-class.png`,
     fullPage: true,
+    animations: "disabled",
   });
   await page.getByRole("button", { name: "Открыть: Анна Смирнова" }).click();
   await page.screenshot({
     path: `.screenshots/${testInfo.project.name}-student.png`,
     fullPage: true,
+    animations: "disabled",
   });
   await page.locator(".work-row").first().click();
   await page.screenshot({
     path: `.screenshots/${testInfo.project.name}-work.png`,
     fullPage: true,
+    animations: "disabled",
   });
-  await page.evaluate(() => sessionStorage.clear());
-  await page.reload();
+  await page.getByRole("button", { name: "Выйти", exact: true }).click();
   await page
     .getByRole("button", { name: "Ученик Мой путь и достижения" })
     .click();
   await page.getByRole("button", { name: "Войти в демо" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Продолжаем, Анна?" }),
+  ).toBeVisible();
   await page.screenshot({
     path: `.screenshots/${testInfo.project.name}-my-progress.png`,
     fullPage: true,
+    animations: "disabled",
   });
   expect(errors).toEqual([]);
 });
 
 test("data loading failure offers a working retry", async ({ page }) => {
-  await page.route("**/src/generated/demo.json", (route) => route.abort());
+  await page.route("**/api/bootstrap", (route) => route.abort());
   await page.goto("/");
   await expect(
     page.getByRole("heading", { name: "Не удалось загрузить данные" }),
   ).toBeVisible();
-  await page.unroute("**/src/generated/demo.json");
+  await page.unroute("**/api/bootstrap");
   await page.getByRole("button", { name: "Повторить загрузку" }).click();
   await expect(
     page.getByRole("heading", { name: "Начнём с вас" }),
@@ -234,4 +262,175 @@ test("keyboard skip link focuses content without changing the route", async ({
     page.getByRole("heading", { name: "Всё важное — перед вами." }),
   ).toBeVisible();
   await expect(page).toHaveURL(/#\/overview$/);
+});
+
+test("visible logout works inside a class and switches between both roles", async ({
+  page,
+}) => {
+  await login(page);
+  await page.locator(".class-card").first().click();
+  const logout = page.getByRole("button", { name: "Выйти", exact: true });
+  await expect(logout).toBeInViewport();
+  await logout.click();
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Начнём с вас" }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Ученик Мой путь и достижения" })
+    .click();
+  await page.getByRole("button", { name: "Войти в демо" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Продолжаем, Анна?" }),
+  ).toBeVisible();
+  await logout.click();
+  await page.getByLabel("Демонстрационный профиль").selectOption("u-901");
+  await page.getByRole("button", { name: "Войти в демо" }).click();
+  await expect(page.locator(".class-card").first()).toContainText("Физика");
+});
+
+test("library filters subjects and preserves the back route", async ({
+  page,
+}, info) => {
+  await login(page);
+  await navigate(page, "Библиотека работ");
+  await page.getByRole("button", { name: "F Физика 8", exact: true }).click();
+  await expect(page.locator(".test-card")).toHaveCount(8);
+  await mkdir(".screenshots", { recursive: true });
+  await page.screenshot({
+    path: `.screenshots/${info.project.name}-library.png`,
+  });
+  await expect(page.locator(".test-card .subject-label").first()).toHaveText(
+    "Физика",
+  );
+  await page.locator(".test-card").first().click();
+  await expect(
+    page.getByText("Создайте класс по предмету «Физика»", { exact: false }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Библиотека работ", exact: true })
+    .last()
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Работы для новых открытий." }),
+  ).toBeVisible();
+});
+
+test("a student saves a draft, reloads, submits and sees saved answers", async ({
+  page,
+}) => {
+  await login(page, "student", "u-124");
+  await page.locator(".work-row").first().click();
+  await page
+    .getByRole("button", {
+      name: /Начать работу|Продолжить работу|Попробовать ещё раз/,
+    })
+    .click();
+  await page.locator("fieldset").first().getByRole("radio").first().check();
+  await page.getByRole("button", { name: "Сохранить черновик" }).click();
+  await expect(page.getByRole("status")).toContainText("Черновик сохранён");
+  await page.reload();
+  await page.getByRole("button", { name: "Продолжить работу" }).click();
+  await expect(
+    page.locator("fieldset").first().getByRole("radio").first(),
+  ).toBeChecked();
+  for (const field of await page.locator("fieldset").all())
+    await field.getByRole("radio").first().check();
+  await page.getByRole("button", { name: "Отправить ответы" }).click();
+  await expect(
+    page.getByRole("button", { name: "Попробовать ещё раз" }),
+  ).toBeVisible();
+  await expect(page.locator(".saved-answer").first()).toContainText("Ответ:");
+  await page.reload();
+  await expect(page.locator(".saved-answer").first()).toContainText("Ответ:");
+});
+
+test("new teacher creates class, student joins, teacher assigns and sees submission", async ({
+  page,
+}, info) => {
+  const suffix = `${info.project.name}-${Date.now()}`;
+  const teacherEmail = `teacher-${suffix}@example.test`;
+  const studentEmail = `student-${suffix}@example.test`;
+  async function register(email: string, student = false) {
+    await page.goto("/");
+    await page
+      .getByRole("button", { name: "Регистрация", exact: true })
+      .click();
+    if (student)
+      await page
+        .getByRole("button", { name: "Ученик Мой путь и достижения" })
+        .click();
+    await page
+      .getByLabel("Имя", { exact: true })
+      .fill(student ? "Павел" : "Ирина");
+    await page.getByLabel("Фамилия", { exact: true }).fill("Проверкина");
+    await page.getByLabel("Email", { exact: true }).fill(email);
+    await page.getByLabel("Пароль", { exact: true }).fill("LearningJourney42!");
+    await page
+      .getByRole("button", { name: "Создать аккаунт", exact: true })
+      .click();
+  }
+  async function signIn(email: string) {
+    await page.getByRole("button", { name: "Вход", exact: true }).click();
+    await page.getByLabel("Email", { exact: true }).fill(email);
+    await page.getByLabel("Пароль", { exact: true }).fill("LearningJourney42!");
+    await page.getByRole("button", { name: "Войти", exact: true }).click();
+  }
+  await register(teacherEmail);
+  await navigate(page, "Мои классы");
+  await page.locator("summary").click();
+  await page.getByLabel("Название класса").fill("Новый класс");
+  await page
+    .getByRole("combobox", { name: "Предмет", exact: true })
+    .selectOption("physics");
+  await page
+    .getByRole("button", { name: "Создать класс", exact: true })
+    .click();
+  const code = await page.locator(".invite-banner code").innerText();
+  await page.getByRole("button", { name: "Выйти", exact: true }).click();
+  await register(studentEmail, true);
+  await page.locator("summary").click();
+  await page.getByLabel("Код приглашения", { exact: true }).fill(code);
+  await page
+    .getByRole("button", { name: "Присоединиться", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Продолжаем, Павел?" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Выйти", exact: true }).click();
+  await signIn(teacherEmail);
+  await navigate(page, "Библиотека работ");
+  await page.getByRole("button", { name: "F Физика 8", exact: true }).click();
+  await page.locator(".test-card").first().click();
+  await page
+    .getByRole("button", { name: "Назначить работу", exact: true })
+    .click();
+  await expect(page.getByRole("status")).toContainText("Работа назначена: 1");
+  await page.getByRole("button", { name: "Выйти", exact: true }).click();
+  await signIn(studentEmail);
+  await page.locator(".work-row").first().click();
+  await page
+    .getByRole("button", { name: "Начать работу", exact: true })
+    .click();
+  await expect(page.locator("fieldset")).toHaveCount(6);
+  await page.screenshot({
+    path: `.screenshots/${info.project.name}-runner.png`,
+  });
+  for (const field of await page.locator("fieldset").all())
+    await field.getByRole("radio").first().check();
+  await page.getByRole("button", { name: "Отправить ответы" }).click();
+  await expect(
+    page.getByRole("button", { name: "Попробовать ещё раз" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Выйти", exact: true }).click();
+  await signIn(teacherEmail);
+  await page.locator(".class-card").first().click();
+  await page
+    .getByRole("button", { name: "Открыть: Павел Проверкина", exact: true })
+    .click();
+  await expect(page.locator(".stat-card").first().locator("strong")).toHaveText(
+    "1",
+  );
+  await page.locator(".work-row").first().click();
+  await expect(page.locator(".saved-answer").first()).toContainText("Ответ:");
 });

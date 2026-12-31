@@ -8,3 +8,5 @@ app/dist/
 app/test-results/
 app/playwright-report/
 app/.screenshots/
+app/backend/.local/
+app/.runtime/

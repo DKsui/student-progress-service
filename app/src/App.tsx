@@ -43,6 +43,16 @@ import {
   type Work,
 } from "./data";
 
+import Login from "./Auth";
+import { AssignPanel, ClassActions, Runner } from "./Actions";
+import {
+  api,
+  currentUser,
+  loadDataset,
+  subjectName,
+  type LibraryTest,
+} from "./data";
+
 const go = (path: string) => {
   window.location.hash = "/" + path;
 };
@@ -162,136 +172,6 @@ function HeroArt() {
         <circle cx="263" cy="132" r="5" fill="#f2bf88" />
         <path d="m274 32 3 8 8 3-8 3-3 8-3-8-8-3 8-3Z" fill="#204840" />
       </svg>
-    </div>
-  );
-}
-function Login({ onLogin }: { onLogin: (user: User) => void }) {
-  const [role, setRole] = useState<Role>("teacher");
-  const [selected, setSelected] = useState("u-900");
-  const users = dataset.users.filter((u) => u.role === role);
-  return (
-    <div className="login-page">
-      <div className="login-story">
-        <Brand />
-        <div className="story-copy">
-          <div className="eyebrow">МАЛЕНЬКИЕ ШАГИ. БОЛЬШОЙ ПРОГРЕСС.</div>
-          <h1>
-            У каждого <br />
-            свой темп. <br />
-            <em>И свой путь.</em>
-          </h1>
-          <p>
-            Место, где ученики видят свои достижения,
-            <br className="desktop-only" /> а преподаватели помогают двигаться
-            дальше.
-          </p>
-        </div>
-        <div className="story-preview">
-          <div className="story-preview-top">
-            <span className="mini-icon">
-              <TrendingUp size={18} />
-            </span>
-            <span>Каждая работа — шаг вперёд</span>
-            <Sparkles size={18} />
-          </div>
-          <div className="preview-steps">
-            <span>
-              <Check size={17} /> Понять
-            </span>
-            <i />
-            <span>
-              <Check size={17} /> Попробовать
-            </span>
-            <i />
-            <span>
-              <Target size={17} /> Вырасти
-            </span>
-          </div>
-          <div className="decor-line" />
-        </div>
-        <div className="story-footer">
-          Математика становится понятнее вместе.
-        </div>
-      </div>
-      <div className="login-form-area">
-        <span className="demo-chip">
-          <span /> Интерактивное демо
-        </span>
-        <div className="login-form">
-          <div className="eyebrow">РАДЫ ВАС ВИДЕТЬ</div>
-          <h2>Начнём с вас</h2>
-          <p>
-            Выберите роль и познакомьтесь
-            <br />
-            со своим пространством обучения.
-          </p>
-          <div className="role-picker" aria-label="Роль">
-            <button
-              className={role === "teacher" ? "selected" : ""}
-              aria-pressed={role === "teacher"}
-              onClick={() => {
-                setRole("teacher");
-                setSelected("u-900");
-              }}
-            >
-              <Users size={23} />
-              <span>Преподаватель</span>
-              <small>Классы и результаты</small>
-            </button>
-            <button
-              className={role === "student" ? "selected" : ""}
-              aria-pressed={role === "student"}
-              onClick={() => {
-                setRole("student");
-                setSelected("u-101");
-              }}
-            >
-              <GraduationCap size={24} />
-              <span>Ученик</span>
-              <small>Мой путь и достижения</small>
-            </button>
-          </div>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              const user = users.find((u) => u.id === selected);
-              if (user) onLogin(user);
-            }}
-          >
-            <label htmlFor="demo-profile">Демонстрационный профиль</label>
-            <div className="select-wrap">
-              <select
-                id="demo-profile"
-                value={selected}
-                onChange={(event) => setSelected(event.target.value)}
-              >
-                {users.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {fullName(u)}
-                    {role === "student"
-                      ? ` · ${classesFor(u)[0]?.name.split(" · ")[0]}`
-                      : ""}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={16} />
-            </div>
-            <button className="button primary login-submit" type="submit">
-              Войти в демо <ArrowRight size={18} />
-            </button>
-          </form>
-          <div className="login-note">
-            <CircleHelp size={17} />
-            <p>
-              Все профили и результаты вымышлены. Пароль не нужен: это
-              демонстрация интерфейса, без регистрации и защиты личных данных.
-            </p>
-          </div>
-        </div>
-        <div className="login-bottom">
-          КОНТУР <span>Учиться — значит двигаться.</span>
-        </div>
-      </div>
     </div>
   );
 }
@@ -584,6 +464,14 @@ function Roster({
         }
       />
       <Stats reports={reports} teacher />
+      {classroom.invite_code && (
+        <div className="invite-banner">
+          Код приглашения для учеников: <code>{classroom.invite_code}</code>
+          <span>
+            Ученик вводит его при регистрации или в разделе «Мои классы».
+          </span>
+        </div>
+      )}
       <section className="panel roster-panel">
         <div className="section-title">
           <h2>
@@ -662,7 +550,11 @@ function Roster({
                           {p.tests_completed} из {p.tests_total}
                         </span>
                         <Progress
-                          value={(p.tests_completed / p.tests_total) * 100}
+                          value={
+                            p.tests_total
+                              ? (p.tests_completed / p.tests_total) * 100
+                              : 0
+                          }
                           label={`Выполнение: ${r.user.full_name}`}
                         />
                       </div>
@@ -933,9 +825,7 @@ function StudentView({
           <div>
             <span className="eyebrow">ВАШ ПУТЬ</span>
             <h2>
-              {current
-                ? "Следующий шаг уже рядом."
-                : "Все назначенные работы завершены."}
+              {current ? "Следующий шаг уже рядом." : "Новых работ пока нет."}
             </h2>
             <p>
               {current
@@ -955,7 +845,7 @@ function StudentView({
             className="completion-ring"
             style={
               {
-                "--progress": `${(completed / total) * 100}%`,
+                "--progress": `${total ? (completed / total) * 100 : 0}%`,
               } as React.CSSProperties
             }
           >
@@ -1003,7 +893,41 @@ function WorkDetail({
   report: Report;
   teacher: boolean;
 }) {
-  const selected = work.attempts.find((a) => a.id === work.attempt_id);
+  const [editing, setEditing] = useState(false);
+  const [attemptId, setAttemptId] = useState("");
+  const [viewAttempt, setViewAttempt] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const selected =
+    work.attempts.find((a) => a.id === viewAttempt) ??
+    work.attempts.find((a) => a.id === work.attempt_id);
+  const displayStatus = (selected?.status as Status) ?? work.status;
+  const displayScore = selected
+    ? selected.status === "completed"
+      ? (selected.correct / selected.total) * 100
+      : null
+    : work.accuracy_percent;
+  const tasks = work.tasks.map((t) => {
+    const answer = selected?.answers.find((a) => a.task_id === t.id);
+    return {
+      ...t,
+      answer: answer?.value ?? "",
+      correct:
+        selected?.status === "completed" ? (answer?.correct ?? null) : null,
+      legacy: answer?.legacy,
+    };
+  });
+  if (editing)
+    return (
+      <Runner
+        work={work}
+        attemptId={attemptId}
+        close={() => {
+          setEditing(false);
+          setViewAttempt(null);
+        }}
+      />
+    );
   return (
     <>
       <button
@@ -1018,16 +942,52 @@ function WorkDetail({
       <PageHeading
         eyebrow="ПОДРОБНОСТИ РАБОТЫ"
         title={work.topic}
-        text={`${report.user.full_name} · ${className(report.user.class_id)} · ${work.title.split(" · ")[1]}`}
+        text={`${report.user.full_name} · ${className(report.user.class_id)} · ${work.title.split(" · ")[1] ?? ""}`}
       />
+      {!teacher && (
+        <div className="work-actions">
+          <button
+            className="button primary"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError("");
+              try {
+                const result = await api<{ id: string }>(
+                  `work/${work.assignment_id}/start`,
+                );
+                await loadDataset(true);
+                setAttemptId(result.id);
+                setEditing(true);
+              } catch (e) {
+                setError((e as Error).message);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {work.active_attempt
+              ? "Продолжить работу"
+              : work.status === "completed"
+                ? "Попробовать ещё раз"
+                : "Начать работу"}
+          </button>
+          <span>Черновики и отправленные ответы сохраняются в аккаунте.</span>
+        </div>
+      )}
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
       <div className="work-summary">
         <div>
-          <Badge status={work.status} />
+          <Badge status={(selected?.status as Status) ?? work.status} />
           <h2>
-            {work.status === "completed"
-              ? `${work.tasks_correct} из ${work.tasks_total} заданий выполнено верно`
-              : work.status === "in_progress"
-                ? `Даны ответы на ${work.tasks_answered} из ${work.tasks_total} заданий`
+            {displayStatus === "completed"
+              ? `${selected?.correct ?? work.tasks_correct} из ${work.tasks_total} заданий выполнено верно`
+              : displayStatus === "in_progress"
+                ? `Даны ответы на ${selected?.answered ?? work.tasks_answered} из ${work.tasks_total} заданий`
                 : "Работа ждёт первого шага"}
           </h2>
           <p>
@@ -1037,7 +997,7 @@ function WorkDetail({
           </p>
         </div>
         <div className="big-score">
-          <b>{percent(work.accuracy_percent)}</b>
+          <b>{percent(displayScore)}</b>
           <span>точность завершённой работы</span>
         </div>
       </div>
@@ -1047,13 +1007,20 @@ function WorkDetail({
             <h2>Задания</h2>
             <span>{work.tasks_total} в работе</span>
           </div>
-          {work.tasks.map((task) => (
+          {tasks.map((task) => (
             <div className="task-row" key={task.id}>
               <span className="task-number">
                 {task.order.toString().padStart(2, "0")}
               </span>
               <div>
                 <h3>{task.title}</h3>
+                <p className="saved-answer">
+                  {task.answer
+                    ? `Ответ: ${task.options.find((o) => o.id === task.answer)?.text}`
+                    : task.legacy
+                      ? "Историческая запись: текст ответа не сохранён."
+                      : ""}
+                </p>
                 <span
                   className={`task-result ${task.correct === null ? "" : task.correct ? "correct" : "incorrect"}`}
                 >
@@ -1080,9 +1047,9 @@ function WorkDetail({
           <div className="data-note">
             <CircleHelp size={17} />
             <p>
-              В этом демо доступны условия и результаты проверки. Введённые
-              ответы не сохранены. Прохождение тестов появится на следующем
-              этапе.
+              Новые попытки сохраняют выбранные ответы. Для старых учебных
+              записей доступны только отметки правильности. Выберите попытку
+              справа, чтобы посмотреть её результат.
             </p>
           </div>
         </section>
@@ -1093,7 +1060,11 @@ function WorkDetail({
           </div>
           {work.attempts.length ? (
             [...work.attempts].reverse().map((attempt, i) => (
-              <div className="attempt" key={attempt.id}>
+              <button
+                className={`attempt attempt-button ${selected?.id === attempt.id ? "active" : ""}`}
+                key={attempt.id}
+                onClick={() => setViewAttempt(attempt.id)}
+              >
                 <div>
                   <b>Попытка {work.attempts.length - i}</b>
                   {attempt.id === work.attempt_id && (
@@ -1110,7 +1081,7 @@ function WorkDetail({
                   {attempt.correct} верных · {attempt.answered} ответов из{" "}
                   {attempt.total}
                 </small>
-              </div>
+              </button>
             ))
           ) : (
             <p className="muted">Попыток пока нет.</p>
@@ -1122,17 +1093,43 @@ function WorkDetail({
 }
 function TestLibrary({ reports }: { reports: Report[] }) {
   const [query, setQuery] = useState("");
+  const [subject, setSubject] = useState("all");
   const works = reports.flatMap((r) => r.tests);
-  const tests = [...new Map(works.map((t) => [t.test_id, t])).values()].filter(
-    (t) => t.title.toLowerCase().includes(query.toLowerCase().trim()),
+  const tests = dataset.catalog.filter(
+    (t) =>
+      (subject === "all" || t.subject_id === subject) &&
+      t.title.toLowerCase().includes(query.toLowerCase().trim()),
   );
   return (
     <>
       <PageHeading
         eyebrow="БИБЛИОТЕКА"
         title="Работы для новых открытий."
-        text="Тесты, назначенные вашим классам. Откройте карточку, чтобы посмотреть задания."
+        text="Выберите предмет, изучите задания и назначьте работу своему классу."
       />
+      <div className="subject-picker" aria-label="Предметы">
+        <button
+          className={subject === "all" ? "active" : ""}
+          aria-pressed={subject === "all"}
+          onClick={() => setSubject("all")}
+        >
+          Все предметы <small>{dataset.catalog.length}</small>
+        </button>
+        {dataset.subjects.map((s) => (
+          <button
+            key={s.id}
+            className={subject === s.id ? "active" : ""}
+            aria-pressed={subject === s.id}
+            onClick={() => setSubject(s.id)}
+          >
+            <b>{s.symbol}</b>
+            {s.name}
+            <small>
+              {dataset.catalog.filter((t) => t.subject_id === s.id).length}
+            </small>
+          </button>
+        ))}
+      </div>
       <label className="search-box library-search">
         <Search size={18} />
         <input
@@ -1151,22 +1148,19 @@ function TestLibrary({ reports }: { reports: Report[] }) {
           >
             <div className={`test-cover tone-${i % 3}`}>
               <span className="test-art">
-                {
-                  ["½", "x²", "%", "√", "△", "ƒ", "x+y", "∑"][
-                    Math.floor((Number(t.test_id.slice(2)) - 1) / 3)
-                  ]
-                }
+                {dataset.subjects.find((s) => s.id === t.subject_id)?.symbol}
               </span>
               <span className="test-variant">{t.title.split(" · ")[1]}</span>
             </div>
             <div className="test-card-body">
+              <span className="subject-label">{subjectName(t.subject_id)}</span>
               <h3>{t.topic}</h3>
               <p>
                 {t.tasks_total} заданий ·{" "}
                 {works.filter((w) => w.test_id === t.test_id).length} назначений
               </p>
               <span className="text-button">
-                Посмотреть задания <ArrowRight size={16} />
+                Открыть работу <ArrowRight size={16} />
               </span>
             </div>
           </button>
@@ -1176,24 +1170,33 @@ function TestLibrary({ reports }: { reports: Report[] }) {
     </>
   );
 }
-function TestPreview({ work }: { work: Work }) {
+function TestPreview({ work, user }: { work: LibraryTest; user: User }) {
   return (
     <>
       <button className="back" onClick={() => go("tests")}>
-        <ArrowLeft size={16} /> Библиотека работ
+        <ArrowLeft size={16} />
+        Библиотека работ
       </button>
       <PageHeading
-        eyebrow="СОДЕРЖАНИЕ ТЕСТА"
+        eyebrow={subjectName(work.subject_id).toUpperCase()}
         title={work.topic}
-        text={`${work.title.split(" · ")[1]} · ${work.tasks_total} заданий · просмотр условий`}
+        text={`${work.title.split(" · ")[1]} · ${work.tasks_total} заданий`}
       />
+      <AssignPanel key={work.test_id} test={work} user={user} />
       <section className="panel task-panel">
         {work.tasks.map((t) => (
           <div className="task-row" key={t.id}>
             <span className="task-number">
               {String(t.order).padStart(2, "0")}
             </span>
-            <h3>{t.title}</h3>
+            <div>
+              <h3>{t.title}</h3>
+              <ul className="preview-options">
+                {t.options.map((o) => (
+                  <li key={o.id}>{o.text}</li>
+                ))}
+              </ul>
+            </div>
           </div>
         ))}
       </section>
@@ -1221,30 +1224,18 @@ function About({ close }: { close: () => void }) {
         видно движение.
       </h2>
       <p>
-        Контур — интерактивная демонстрация кабинетов преподавателя и ученика.
-        Все данные вымышлены и относятся к ноябрю–декабрю 2026 года.
-      </p>
-      <div className="about-numbers">
-        <span>
-          <b>120</b> учеников
-        </span>
-        <span>
-          <b>10</b> классов
-        </span>
-        <span>
-          <b>24</b> теста
-        </span>
-      </div>
-      <p>
-        Можно менять профиль, выбирать класс, искать учеников, изучать
-        результаты и скачивать таблицу прогресса. Выбор профиля не является
-        авторизацией: все демонстрационные данные открыты.
+        Контур — пространство преподавателей и учеников. Вход, классы, ответы и
+        результаты хранятся на сервере.
       </p>
       <p>
-        Средняя точность класса — среднее показателей учеников с завершёнными
-        работами. Общий показатель преподавателя — среднее по таким профилям в
-        каждом его классе. График ученика показывает реальные записи
-        демонстрационных попыток.
+        Учебные профили вымышлены и общедоступны. Для своего пространства
+        создайте новый аккаунт. Кнопка «Выйти» находится в верхней панели на
+        каждом экране.
+      </p>
+      <p>
+        Средняя точность учитывает последнюю завершённую попытку каждой работы.
+        Черновики в среднее не входят. Исторические учебные попытки содержат
+        отметки правильности; новые попытки сохраняют выбранные ответы.
       </p>
       <button className="button primary" onClick={close}>
         Всё понятно <Check size={17} />
@@ -1253,17 +1244,27 @@ function About({ close }: { close: () => void }) {
   );
 }
 export default function App() {
-  const [user, setUser] = useState<User | null>(() => {
-    try {
-      return (
-        dataset.users.find(
-          (u) => u.id === sessionStorage.getItem("kontur-demo-profile"),
-        ) ?? null
+  const [user, setUser] = useState<User | null>(currentUser);
+  const [, redraw] = useState(0);
+  const [sessionError, setSessionError] = useState("");
+  const [loggingOut, setLoggingOut] = useState(false);
+  useEffect(() => {
+    const refresh = () => {
+      setUser(currentUser);
+      redraw((n) => n + 1);
+    };
+    const focus = () => {
+      void loadDataset(true).catch(() =>
+        setSessionError("Не удалось обновить данные."),
       );
-    } catch {
-      return null;
-    }
-  });
+    };
+    window.addEventListener("kontur-refresh", refresh);
+    window.addEventListener("focus", focus);
+    return () => {
+      window.removeEventListener("kontur-refresh", refresh);
+      window.removeEventListener("focus", focus);
+    };
+  }, []);
   const [route, setRoute] = useState(
     window.location.hash.slice(2) || "overview",
   );
@@ -1283,23 +1284,27 @@ export default function App() {
     if (user) mainRef.current?.focus({ preventScroll: true });
   }, [route, user]);
   const enter = (next: User) => {
-    try {
-      sessionStorage.setItem("kontur-demo-profile", next.id);
-    } catch {
-      /* Демо работает и без хранилища. */
-    }
     setUser(next);
+    setMenu(false);
+    setAbout(false);
+    setSessionError("");
     go("overview");
     setRoute("overview");
   };
-  const logout = () => {
+  const logout = async () => {
+    setLoggingOut(true);
+    setSessionError("");
     try {
-      sessionStorage.removeItem("kontur-demo-profile");
-    } catch {
-      /* Нет сохранённого профиля. */
+      await api("logout");
+      await loadDataset(true);
+      setMenu(false);
+      setAbout(false);
+      go("overview");
+    } catch (e) {
+      setSessionError((e as Error).message);
+    } finally {
+      setLoggingOut(false);
     }
-    setUser(null);
-    go("overview");
   };
   if (!user) return <Login onLogin={enter} />;
   const teacher = user.role === "teacher";
@@ -1315,15 +1320,25 @@ export default function App() {
     : [
         { id: "overview", label: "Мой прогресс", icon: LayoutDashboard },
         { id: "works", label: "Мои работы", icon: BookOpen },
+        { id: "classes", label: "Мои классы", icon: Users },
       ];
   let content: ReactNode;
   if (page === "overview")
     content = teacher ? (
       <TeacherOverview user={user} reports={reports} classes={classes} />
-    ) : (
+    ) : reports.length ? (
       <StudentView report={reports[0]} self choices={reports} />
+    ) : (
+      <>
+        <PageHeading
+          eyebrow="МОЁ ОБУЧЕНИЕ"
+          title={`Добро пожаловать, ${user.first_name}!`}
+          text="Присоединитесь к классу по коду преподавателя. Здесь появятся ваши работы и прогресс."
+        />
+        <ClassActions user={user} />
+      </>
     );
-  else if (teacher && page === "classes")
+  else if (page === "classes")
     content = (
       <>
         <PageHeading
@@ -1331,7 +1346,21 @@ export default function App() {
           title="Разные ученики. Общий путь."
           text="У каждого класса своя история. Выберите класс, чтобы увидеть её подробнее."
         />
-        <ClassCards classes={classes} reports={reports} />
+        <ClassActions user={user} />
+        {teacher ? (
+          <ClassCards classes={classes} reports={reports} />
+        ) : (
+          classes.map((c) => (
+            <button
+              className="class-card"
+              key={c.id}
+              onClick={() => go(`student/${user.id}/${c.id}`)}
+            >
+              <h2>{c.name}</h2>
+              <span>Посмотреть прогресс →</span>
+            </button>
+          ))
+        )}
       </>
     );
   else if (teacher && page === "class" && classes.some((c) => c.id === id))
@@ -1365,6 +1394,7 @@ export default function App() {
     )!;
     content = (
       <WorkDetail
+        key={id}
         report={report}
         work={report.tests.find((t) => t.assignment_id === id)!}
         teacher={teacher}
@@ -1375,11 +1405,12 @@ export default function App() {
   else if (
     teacher &&
     page === "test" &&
-    reports.some((r) => r.tests.some((t) => t.test_id === id))
+    dataset.catalog.some((t) => t.test_id === id)
   )
     content = (
       <TestPreview
-        work={reports.flatMap((r) => r.tests).find((t) => t.test_id === id)!}
+        work={dataset.catalog.find((t) => t.test_id === id)!}
+        user={user}
       />
     );
   else if (!teacher && page === "works")
@@ -1399,7 +1430,7 @@ export default function App() {
         <PageHeading
           eyebrow="СТРАНИЦА НЕДОСТУПНА"
           title="Вернёмся в своё пространство."
-          text="Эта страница не относится к выбранному демонстрационному профилю."
+          text="Эта страница недоступна вашему аккаунту."
         />
         <button className="button primary" onClick={() => go("overview")}>
           Открыть обзор <ArrowRight size={17} />
@@ -1476,7 +1507,7 @@ export default function App() {
           <span>Учиться можно в своём темпе.</span>
         </div>
         <button className="about-button" onClick={() => setAbout(true)}>
-          <CircleHelp size={18} /> О демонстрации
+          <CircleHelp size={18} /> О приложении
         </button>
         <div className="sidebar-profile">
           <Avatar name={fullName(user)} />
@@ -1487,8 +1518,8 @@ export default function App() {
           <button
             className="icon-button"
             onClick={logout}
-            aria-label="Сменить профиль"
-            title="Сменить профиль"
+            aria-label="Выйти из аккаунта"
+            title="Выйти из аккаунта"
           >
             <LogOut size={18} />
           </button>
@@ -1513,13 +1544,34 @@ export default function App() {
             </span>
           </div>
           <div className="topbar-right">
-            <span className="period">Ноябрь — декабрь 2026</span>
+            <button
+              className="text-button refresh-button"
+              onClick={() =>
+                void loadDataset(true).catch(() =>
+                  setSessionError("Не удалось обновить данные."),
+                )
+              }
+            >
+              Обновить
+            </button>
             <button className="demo-chip" onClick={() => setAbout(true)}>
-              <span /> Демо
+              <span /> О приложении
+            </button>
+            <button
+              className="button logout-button"
+              disabled={loggingOut}
+              onClick={() => void logout()}
+            >
+              <LogOut size={17} /> {loggingOut ? "Выходим…" : "Выйти"}
             </button>
           </div>
         </header>
         <main id="main-content" ref={mainRef} tabIndex={-1}>
+          {sessionError && (
+            <p className="form-error" role="alert">
+              {sessionError}
+            </p>
+          )}
           {content}
           <footer className="page-footer">
             <span>
