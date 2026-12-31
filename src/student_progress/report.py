@@ -1,6 +1,10 @@
 from datetime import datetime
 
 
+class RequestError(ValueError):
+    """Некорректный запрос ученика или класса."""
+
+
 def select_attempt(
     attempts: list[dict[str, str]],
 ) -> dict[str, str] | None:
@@ -133,11 +137,11 @@ def build_report(data: dict, user_id: str, class_id: str) -> dict:
     """Проверить запрос и собрать прогресс ученика в указанном классе."""
     user = data["users_by_id"].get(user_id)
     if user is None:
-        raise ValueError(f"Пользователь не найден: {user_id}")
+        raise RequestError(f"Пользователь не найден: {user_id}")
     if user["role"] != "student":
-        raise ValueError(f"Пользователь {user_id} не является учеником")
+        raise RequestError(f"Пользователь {user_id} не является учеником")
     if class_id not in data["classes_by_id"]:
-        raise ValueError(f"Класс не найден: {class_id}")
+        raise RequestError(f"Класс не найден: {class_id}")
 
     memberships = data["memberships_by_class"].get(class_id, [])
     belongs_to_class = False
@@ -146,7 +150,7 @@ def build_report(data: dict, user_id: str, class_id: str) -> dict:
             belongs_to_class = True
             break
     if not belongs_to_class:
-        raise ValueError(f"Ученик {user_id} не входит в класс {class_id}")
+        raise RequestError(f"Ученик {user_id} не входит в класс {class_id}")
 
     assignments = data["assignments_by_user"].get(user_id, [])
     tests = []
